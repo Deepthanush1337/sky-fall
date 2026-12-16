@@ -152,6 +152,10 @@ def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = No
             return SCKBackend(exclude_bundle_ids)
         except Exception as exc:  # pyobjc missing or macOS < 14
             errors.append(f"sck: {exc}")
+    if exclude_bundle_ids:
+        # MSS can only grab an unfiltered rectangle, including excluded apps.
+        detail = f" ({errors[0]})" if errors else ""
+        raise CaptureError(f"App exclusions require ScreenCaptureKit. Capture stopped{detail}")
     if prefer in ("auto", "mss"):
         try:
             return MSSBackend()

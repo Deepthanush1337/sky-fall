@@ -37,6 +37,30 @@ class SampleScreen:
         return Image.new("RGB", (1280, 720), "#173661")
 
 
+class SelectedScreen:
+    """Discard a frame if its capture rectangle no longer matches the approved display."""
+
+    def __init__(self, backend, index: int, screen: DisplayGeometry, stop: KillSwitch):
+        self.backend, self.name = backend, backend.name
+        self.index, self.screen, self.stop = index, screen, stop
+
+    def check(self):
+        from ..capture.displays import pick_display
+
+        try:
+            if pick_display(self.index) != self.screen:
+                raise ValueError("The displays changed. Select a display again.")
+        except Exception:
+            self.stop.trigger("Display changed or disconnected. Select a display again.")
+            raise
+
+    def grab(self, display, max_edge):
+        self.check()
+        frame = self.backend.grab(self.screen, max_edge)
+        self.check()
+        return frame
+
+
 class Session:
     def __init__(self, cfg: Config, provider: str, task: str, display: int, live: bool, emit: Callable[[str], None]):
         vendor, model = split_spec(provider)
@@ -76,14 +100,13 @@ class Session:
         if self.demo:
             return DisplayGeometry(1, 0, 0, 1280, 720, 1), SampleScreen()
         from ..capture.backends import make_backend
-        from ..capture.displays import pick_display
 
         if self.cfg.display < 1 or self.screen is None:
             raise ValueError("Choose a display before sharing.")
-        display = pick_display(self.cfg.display)
-        if display != self.screen:
-            raise ValueError("The displays changed. Select a display again.")
-        return display, make_backend("auto", self.cfg.exclude_bundle_ids)
+        backend = make_backend("auto", self.cfg.exclude_bundle_ids)
+        source = SelectedScreen(backend, self.cfg.display, self.screen, self.stop)
+        source.check()
+        return self.screen, source
 
     def select_screen(self, screen: DisplayGeometry):
         self.screen = screen

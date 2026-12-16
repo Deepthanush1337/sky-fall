@@ -8,9 +8,22 @@ import pytest
 from mss.screenshot import ScreenShot
 from PIL import Image
 
+from skyfall.capture import backends
 from skyfall.capture.backends import MSSBackend
 from skyfall.capture.gate import downscale
 from skyfall.types import DisplayGeometry
+
+
+@pytest.mark.parametrize("prefer", ["auto", "mss", "sck"])
+def test_excluding_apps_never_falls_back_to_unfiltered_capture(monkeypatch, prefer):
+    def unavailable(exclusions):
+        raise ImportError("ScreenCaptureKit unavailable")
+
+    monkeypatch.setattr(backends.sys, "platform", "darwin")
+    monkeypatch.setattr(backends, "SCKBackend", unavailable)
+    monkeypatch.setattr(backends, "MSSBackend", lambda: pytest.fail("unfiltered capture"))
+    with pytest.raises(backends.CaptureError, match="require ScreenCaptureKit"):
+        backends.make_backend(prefer, ["example.hidden"])
 
 
 @pytest.mark.parametrize("max_edge", [3, 2])

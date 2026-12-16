@@ -87,6 +87,31 @@ def test_selection_never_falls_back_to_another_display(monkeypatch):
         session.capture()
 
 
+@pytest.mark.parametrize("during_grab", [True, False])
+def test_screen_change_stops_capture_and_discards_frame(monkeypatch, during_grab):
+    approved = DisplayGeometry(1, 0, 0, 1280, 720, 1)
+    replacement = DisplayGeometry(2, 0, 0, 1280, 720, 1)
+    current = [approved]
+    reads = []
+
+    def grab(display, edge):
+        reads.append(display)
+        current[0] = replacement
+        return object()
+
+    monkeypatch.setattr(displays, "list_displays", lambda: current)
+    monkeypatch.setattr(backends, "make_backend", lambda *args: SimpleNamespace(name="test", grab=grab))
+    session = Session(Config(), "ollama:test", "task", 1, False, print)
+    session.select_screen(approved)
+    display, source = session.capture()
+    if not during_grab:
+        current[0] = replacement
+    with pytest.raises(ValueError, match="changed"):
+        source.grab(display, 1280)
+    assert session.stop.stopped
+    assert reads == ([approved] if during_grab else [])
+
+
 @pytest.mark.parametrize("discard", [True, False])
 def test_local_draft_or_discard(discard):
     closed = []
