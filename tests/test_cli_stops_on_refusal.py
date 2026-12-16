@@ -86,18 +86,16 @@ def test_esc_twice_during_typing_still_stops_the_run_with_its_own_reason():
 
 
 def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03):
+    """Deliver a key from the monitor thread while posting the first chunk.
+
+    Fake input only. The event loop stays busy for pace_s per chunk.
     """
-    Return). The monitor's callback for one more key runs delay_s after the
-    prompt returned, on the tap thread as on a real Mac, while the backend
-    types 20 characters per chunk, pace_s apart (the event loop is blocked
-    while it posts one). Fake input only."""
     script = 'type "' + "x" * 45 + '"\n'
     brain, provider, backend, _ = make(
         script, decider=FakeDecider({"risk": 4}), dry_run=False, max_turns=1, app_response_timeout_s=0.01
     )
     brain.executor.live = True
     brain.gate.live = True
-    timers = []
     holder = {}
 
     async def confirm(cmd, verdict):
@@ -105,13 +103,6 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
         # "y" while the prompt is still open.
         holder["monitor"].handle("key_down", 16, tagged=False)
         await asyncio.sleep(0.005)
-        # The key is pressed delay_s from now. The timer thread may run late on
-        # a slow machine, so the event carries its intended press time, as the
-        # monitor stamps a real key when the OS delivers it.
-        pressed = time.monotonic() + delay_s
-        timer = threading.Timer(delay_s, holder["monitor"].handle, ("key_down", keycode, False, pressed))
-        timers.append(timer)
-        timer.start()
         return True
 
     brain.gate.confirm = confirm
@@ -120,14 +111,20 @@ def approved_type_line_with_a_key_after_the_prompt(keycode, delay_s, pace_s=0.03
     def paced(event):
         post(event)
         if event.kind == "unicode":
-            time.sleep(pace_s)
+            if len(backend.posted) == 1:
+                # Stamp the key relative to the actual close. Starting the
+                # timer inside confirm can itself take longer than delay_s,
+                # making a simulated takeover look like a prompt answer.
+                pressed = brain._answered_t + delay_s
+                timer = threading.Timer(delay_s, holder["monitor"].handle, ("key_down", keycode, False, pressed))
+                timer.start()
+                time.sleep(pace_s)
+                timer.join()  # callback is queued before the loop can send the next chunk
+            else:
+                time.sleep(pace_s)
 
     backend.post = paced
-    try:
-        result, _ = run_with_the_cli_monitor(brain, "fill the field", lambda m: holder.update(monitor=m))
-    finally:
-        for timer in timers:
-            timer.join()
+    result, _ = run_with_the_cli_monitor(brain, "fill the field", lambda m: holder.update(monitor=m))
     return brain, backend, result
 
 
