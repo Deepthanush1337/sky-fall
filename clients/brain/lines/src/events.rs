@@ -11,7 +11,7 @@ use crate::mapping::Mapping;
 
 /// Pixels per scroll "line" in the screenshot space the model sees.
 pub const SCROLL_PX_PER_LINE: f64 = 40.0;
-/// Characters per `unicode` event.
+/// Maximum UTF-16 code units per `unicode` event, matching the Python and Mac executors.
 pub const TYPE_CHUNK: usize = 20;
 
 /// One input event (`OSEvent`).
@@ -283,15 +283,28 @@ pub fn plan_events(
         }
         "type" => {
             let text = a.get("text").and_then(Value::as_str).ok_or(PlanError::Invalid)?;
-            let chars: Vec<char> = text.chars().collect();
-            Ok(chars
-                .chunks(TYPE_CHUNK)
-                .map(|c| OsEvent {
-                    text: Some(c.iter().collect()),
-                    flags: f,
-                    ..OsEvent::new("unicode")
-                })
-                .collect())
+            let event = |part: &str| OsEvent {
+                text: Some(part.to_owned()),
+                flags: f,
+                ..OsEvent::new("unicode")
+            };
+            let mut events = Vec::new();
+            let mut start = 0;
+            let mut units = 0;
+            for (i, ch) in text.char_indices() {
+                // Windows translates a CRLF pair to a single Return.
+                let needed = ch.len_utf16() + usize::from(ch == '\r' && text[i..].starts_with("\r\n"));
+                if units + needed > TYPE_CHUNK {
+                    events.push(event(&text[start..i]));
+                    start = i;
+                    units = 0;
+                }
+                units += ch.len_utf16();
+            }
+            if start < text.len() {
+                events.push(event(&text[start..]));
+            }
+            Ok(events)
         }
         "press" => {
             let keys: Vec<&str> = a

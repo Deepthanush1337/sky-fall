@@ -125,6 +125,43 @@ def test_bad_provider_closes_log(monkeypatch, tmp_path):
     assert len(closed) == 1
 
 
+def test_selected_display_preview_through_provider(monkeypatch):
+    """Real planner flow up to the transport, with synthetic pixels and no OS hooks."""
+    import json
+    import httpx
+    from skyfall.providers import _http
+    from skyfall.act import interrupt
+    from test_voice_local import _fake_capture
+
+    _fake_capture(monkeypatch)
+    monkeypatch.setenv("SKYFALL_OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1")
+    monitor = SimpleNamespace(error=None, idle_for=lambda: 100, stop=lambda: None)
+    monkeypatch.setattr(interrupt.UserInputMonitor, "start", lambda _: monitor)
+    seen = []
+
+    def reply(request):
+        seen.append(request)
+        data = {"choices": [{"delta": {"content": 'say "Here is the plan"\ndone "ready"\n'}}]}
+        return httpx.Response(
+            200,
+            content=f"data: {json.dumps(data)}\n\ndata: [DONE]\n\n".encode(),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    async def preview():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(reply)) as client:
+            monkeypatch.setattr(_http, "client", lambda base_url="": client)
+            session = Session(Config(), "ollama:local-test", "describe this", 1, False, print)
+            session.select_screen(displays.pick_display(1))
+            assert await session.run() == 0
+            assert session.result.status in ("done", "asked")
+            assert str(seen[0].url) == session.destination + "/v1/chat/completions"
+            assert b"data:image/jpeg;base64," in seen[0].content
+            assert b"describe this" in seen[0].content
+
+    asyncio.run(preview())
+
+
 def test_workspace_navigation_and_run(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")

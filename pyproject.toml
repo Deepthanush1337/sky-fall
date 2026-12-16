@@ -7,14 +7,13 @@ name = "skyfall"
 version = "0.2.0"
 description = "Open-source, model-agnostic voice-and-screen computer-use agent for Windows and macOS, with a Linux client preview"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.11"
 authors = [{ name = "Skyfall contributors" }]
 classifiers = [
   "Operating System :: MacOS :: MacOS X",
   "Operating System :: Microsoft :: Windows",
   "Programming Language :: Python :: 3",
-  "License :: OSI Approved :: MIT License",
 ]
 
 # Exact pins on purpose: this tool injects input into your computer, so the
