@@ -105,7 +105,7 @@ struct PopoverView: View {
             Spacer(minLength: 0)
             if failed { Button("Retry") { state.connect() }.buttonStyle(LinkButton()) }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     /// The selected model cannot do real work (the Demo model, or no key):
@@ -144,8 +144,8 @@ struct PopoverView: View {
 
     var header: some View {
         HStack(spacing: 8) {
-            DropMark(size: 16)
-            Text("Skyfall").font(T.headline).foregroundStyle(P.ink)
+            DropMark(size: 24)
+            Text("Skyfall").font(T.title).foregroundStyle(P.ink)
             Spacer()
             HStack(spacing: 5) {
                 Circle().fill(statusText.1).frame(width: 6, height: 6)
@@ -164,17 +164,17 @@ struct PopoverView: View {
         HStack(spacing: 8) {
             Button { state.listening ? state.stopListening() : state.startListening() } label: {
                 ZStack {
-                    Circle().fill(state.listening ? P.canopy : Color.clear)
+                    Circle().fill(state.listening ? OB.action : Color.clear)
                     Circle().stroke(state.listening ? Color.clear : P.canopy, lineWidth: 1.2)
                     Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(state.listening ? .white : P.canopy)
                 }
-                .frame(width: 28, height: 28)
+                .frame(width: 32, height: 32)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
             .help("Talk: hold \(state.companion.talk.display)")
-            TextField("Ask Skyfall to do something", text: $state.draft)
+            TextField("What should Skyfall do?", text: $state.draft)
                 .textFieldStyle(.plain)
                 .font(T.body)
                 .foregroundStyle(P.ink)
@@ -183,9 +183,9 @@ struct PopoverView: View {
         }
         .padding(.leading, 6)
         .padding(.trailing, 8)
-        .frame(height: 40)
+        .frame(height: 46)
         .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(P.surfaceSunken))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.field).stroke(askFocused ? P.canopy.opacity(0.6) : P.hairline, lineWidth: askFocused ? 1.5 : 0.5))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.field).stroke(askFocused ? P.canopy : P.hairlineStrong, lineWidth: askFocused ? 1.5 : 0.5))
     }
 
     /// The talk shortcut, in words, right under the field (users asked for a

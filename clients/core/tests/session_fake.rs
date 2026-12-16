@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use serde_json::{Value, json};
 use skyfall_client_core::backend::AxAction;
 use skyfall_client_core::fakes::{self, FakeHandles};
 use skyfall_client_core::media;
@@ -11,7 +12,6 @@ use skyfall_client_core::protocol::*;
 use skyfall_client_core::safety::{ConfirmPolicy, Decision, UserEvent, UserEventKind};
 use skyfall_client_core::transport::{Incoming, MemTransport, Transport, mem_pair};
 use skyfall_client_core::{Client, ClientConfig};
-use serde_json::{Value, json};
 
 const APP: TargetBinding = TargetBinding {
     pid: 4242,

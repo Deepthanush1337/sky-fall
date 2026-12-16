@@ -120,8 +120,18 @@ def plan_events(cmd: Command, mapping: Mapping | None, held: HeldState) -> list[
     if v == "type":
         text = a["text"]
         evs = []
-        for i in range(0, len(text), TYPE_CHUNK):
-            evs.append(OSEvent("unicode", text=text[i : i + TYPE_CHUNK], flags=f))
+        # One non-BMP character occupies two UTF-16 units. Keep CRLF
+        # together too, so Windows translates it to exactly one Return.
+        start = units = 0
+        for i, char in enumerate(text):
+            width = 2 if ord(char) > 0xFFFF else 1
+            needed = 2 if char == "\r" and text.startswith("\r\n", i) else width
+            if units + needed > TYPE_CHUNK:
+                evs.append(OSEvent("unicode", text=text[start:i], flags=f))
+                start, units = i, 0
+            units += width
+        if start < len(text):
+            evs.append(OSEvent("unicode", text=text[start:], flags=f))
         return evs
 
     if v == "press":

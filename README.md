@@ -9,47 +9,51 @@
 <p align="center">
   <a href="https://github.com/rushmanthnalluri/sky-fall/actions/workflows/ci.yml"><img src="https://github.com/rushmanthnalluri/sky-fall/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/Windows-desktop-2756cf" alt="Windows desktop">
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
 </p>
 
-<p align="center"><b>The #1 open-source alternative to OpenAI Skydive. Talk, it clicks.</b></p>
+<p align="center"><b>Speak a task. See the plan.</b></p>
 
-<p align="center">
-  <img src="assets/skyfall-hook-talk-small.gif" alt="Skyfall in motion: you say what you want, and the Skyfall companion flies to the right spot on screen and does it." width="420">
-</p>
+Skyfall turns spoken or typed requests into desktop actions. Try a sample without sharing your screen, preview a task with a vision model, or authorize mouse and keyboard control. Start with [Windows](#windows-desktop), [macOS](#macos) or the [Linux preview](clients/README.md#linux-client).
 
-Skyfall is a voice and screen agent for macOS that works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter or a model running on your own machine. It streams your screen and your voice, starts acting while you are still talking, and hands quick judgments to a fast decision model so the big model only plans.
+<p align="center"><img src="docs/assets/workspace.png" width="840" alt="Skyfall on Windows with the offline demo and its three planned actions."></p>
 
 ## Install
 
-macOS 14 or later on Apple silicon; Intel Macs are not supported ([see below](#intel-mac)). Windows and Linux are in preview: a Windows MSI (not signed yet) and a Linux AppImage are on the [releases page](https://github.com/rushmanthnalluri/sky-fall/releases).
+Build from source. This repository has no published installers yet.
 
-<p>
-  <a href="https://github.com/rushmanthnalluri/sky-fall/releases/latest/download/Skyfall-macOS.dmg"><img src="https://img.shields.io/badge/Download-Skyfall%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Skyfall for macOS (DMG)"></a>
-</p>
+### Windows desktop
 
-One line in Terminal (checks the SHA-256 before it installs anything, no sudo):
+Use Git and Python 3.12 or 3.13. In PowerShell, run the following commands. Change `-3.12` to `-3.13` if needed.
 
-```bash
-curl -fsSL https://rushmanthnalluri.github.io/sky-fall/install.sh | sh
+```powershell
+git clone https://github.com/rushmanthnalluri/sky-fall
+Set-Location sky-fall
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install -e ".[desktop,voice,local-stt]"
+.\.venv\Scripts\python -m skyfall desktop
 ```
 
-Homebrew is not published yet. Use the one-line installer or the DMG above.
+Next time, double-click **Skyfall.cmd**. For a smaller text-only installation, use `.[desktop]` in the pip command.
 
-From source (needs the Command Line Tools, `xcode-select --install`, no Xcode, and Python 3.11+ or [uv](https://docs.astral.sh/uv/)):
+1. Choose **Run demo** for an offline example with a synthetic display. The demo uses neither the microphone nor your desktop.
+2. Choose **Use my own task** and select a provider, vision model ID and display. Run Ollama or LM Studio with a loaded model, or set the cloud provider's API key in your environment before starting Skyfall. The app shows the destination before sharing.
+3. Type a task, or open **Voice setup** to download the verified Whisper Small files (about 250 MB). Press **Ctrl+M** to start or finish local dictation, or **Esc** to discard it. The transcript goes into an editable draft. Dictation never types into another app.
+4. **Preview** shares the request and selected display with the model. It posts no input. **Drive** requires a separate confirmation and plans again on the current screen. Its actions can differ from the preview. Press **Esc twice** to stop. Hooks may miss input in elevated apps. If a protected action needs approval, Skyfall stops so you can finish it yourself.
+
+**Screen scope matters.** Both modes share the entire selected display, including other apps and sensitive fields. Close private windows first. The desktop app keeps its last 20 runs in memory and clears them on exit. The separate CLI writes local task and timing logs. The [Rust client](clients/windows/README.md) supports single-app capture and has its own build process.
+
+### macOS
+
+Use Apple silicon with macOS 14 or later, the Command Line Tools (`xcode-select --install`) and Python 3.12 or 3.13 or [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/rushmanthnalluri/sky-fall && cd sky-fall
-make app                      # Python brain in .venv + Skyfall.app, one command
+git clone https://github.com/rushmanthnalluri/sky-fall
+cd sky-fall
+make app
 open app/build/Skyfall.app
 ```
-
-**First open of the DMG.** Skyfall is not signed with an Apple Developer ID yet, so macOS blocks the first open:
-
-1. Drag Skyfall to Applications and open it once. macOS says it cannot check it.
-2. Open System Settings > Privacy & Security and click **Open Anyway** (on macOS 14 you can instead right-click the app and choose **Open**).
-
-Once is enough. The one-line installer skips this step: it checks the download against the release's `SHA256SUMS` first and only then clears the quarantine flag on Skyfall.app.
 
 The app starts its own brain. Onboarding asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: Skyfall plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
 
@@ -70,10 +74,6 @@ text provider and defaults for the others. To test just one model, use
 
 ## How it works
 
-<p align="center">
-  <img src="assets/skyfall-feature-how-it-works.png" alt="How Skyfall works: the screen stream and voice feed a planner model that writes one command per line, a fast decision model answers quick questions, each line passes a safety gate and goes to the executor on your Mac, and fresh frames flow back. Esc twice stops everything; touching the mouse or keyboard pauses it.">
-</p>
-
 ```mermaid
 flowchart LR
     S[Screen stream<br/>change-gated, timestamped] --> P
@@ -89,14 +89,7 @@ flowchart LR
 
 ## Features
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/skyfall-readme-hero-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/skyfall-readme-hero-light.png">
-    <img src="assets/skyfall-readme-hero-light.png" alt="Talk, it clicks. A spoken request, &quot;Find Jev in Directory&quot;, and the Skyfall cursor moving to the search field of a contacts app on a Mac.">
-  </picture>
-</p>
-
+- **Windows workspace.** Preview tasks, choose a display and model, dictate locally and reuse a previous request as a fresh draft. See [Windows desktop](#windows-desktop).
 - **Native macOS app.** A menu-bar app with push to talk (hold the talk shortcut, ⌃Space by default), an on-screen companion that shows where it is about to act, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
 - **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
@@ -195,6 +188,8 @@ Live mode is a preview. Results with real models are still being measured, and t
 
 ## The macOS app
 
+The screenshots below show the earlier Mac theme.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/skyfall-app-popover-dark.png">
@@ -245,10 +240,6 @@ The on-device Canary model uses this setting for English (`en`), French (`fr`), 
 If screen capture cannot start, the overlay says why. Check Screen Recording for Skyfall under System Settings > Privacy & Security; after granting it, quit and reopen Skyfall, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.
 
 **Four modes.** Pick one in the popover.
-
-<p align="center">
-  <img src="assets/skyfall-feature-modes.png" alt="Three modes. Dry-run shows what it would do and clicks nothing. Background works inside the target app and your pointer never moves. Drive uses your real mouse and keyboard, and you move to take over. Esc twice stops everything.">
-</p>
 
 | Mode | What it does | Your pointer | When you touch the mouse or keyboard |
 |---|---|---|---|
@@ -357,7 +348,7 @@ Speech-to-text (`--stt`) for push to talk: `openai:gpt-4o-mini-transcribe` by de
 | `whisper:small` | 250 MB | 99 languages, weaker on single words |
 | `whisper:turbo` | 1.1 GB | 99 languages, slow on Intel Macs |
 
-In the app, download and pick one in Settings > Voice. From the command line: `skyfall speech-model install parakeet:v3`, then `skyfall serve --stt parakeet:v3`. The speech engine (ONNX Runtime, about 121 MB) comes with Skyfall.dmg; a source install adds it when its Python is 3.12 or 3.13 (`make app`, or `pip install -e '.[local-stt]'`). Nothing installs Python packages later: Settings > Voice only downloads the model. While a model here is in use, your voice stays on this Mac and Live mode stays off. Files come from Hugging Face, pinned to a revision and checked by SHA-256; a copy already downloaded by Handy is reused. After that, transcription is offline. Parakeet and Canary are by NVIDIA (CC BY 4.0), Whisper by OpenAI; the ONNX files are by istupakov and onnx-community.
+In the app, download and pick one in Settings > Voice. From the command line: `skyfall speech-model install parakeet:v3`, then `skyfall serve --stt parakeet:v3`. A Mac source install adds the speech engine when its Python is 3.12 or 3.13 (`make app`, or `pip install -e '.[local-stt]'`). Nothing installs Python packages later: Settings > Voice only downloads the model. While a model here is in use, your voice stays on this Mac and Live mode stays off. Files come from Hugging Face, pinned to a revision and checked by SHA-256; a copy already downloaded by Handy is reused. After that, transcription is offline. Parakeet and Canary are by NVIDIA (CC BY 4.0), Whisper by OpenAI; the ONNX files are by istupakov and onnx-community.
 
 To remove a downloaded model, run `skyfall speech-model remove <model>`, for example `skyfall speech-model remove parakeet:v3`. If Windows says a file is in use, close the program using the model and retry. The command prints `missing` once the model folder is gone.
 
@@ -376,15 +367,11 @@ Measured from the end of speech to feedback, the first action and the first answ
 
 ## Skyfall compared
 
-<p align="center">
-  <img src="assets/skyfall-feature-compare.png" alt="Skyfall compared with the two products in the table below on open source, models, platforms and price. Skyfall: MIT, any model, macOS, free apart from your model usage.">
-</p>
-
 | | Skyfall | OpenAI Skydive | HeyClicky |
 |---|---|---|---|
 | Open source | Yes, MIT | No | No (an old MIT snapshot exists) |
 | Models | Any: OpenAI, Anthropic, Gemini, OpenRouter, local | OpenAI only | Chosen by the vendor |
-| Platforms | macOS; Windows and Linux in preview | macOS | macOS and Windows |
+| Platforms | Windows desktop, macOS and Linux client preview | macOS | macOS and Windows |
 | Price | Free, you pay your model usage | ChatGPT Pro, from $100 a month | Free tier, $20 and $100 plans |
 
 Details for other products as of December 2026.
@@ -464,7 +451,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **Do I need an API key?** Not to try it: the Demo model is scripted and runs offline, and a local model through Ollama needs no key. For real work, one OpenRouter key gives you most models; OpenAI, Anthropic and Gemini keys work directly.
 
-**Where do my keys go?** The app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
+**Where do my keys go?** The Mac app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
 
 **What leaves my Mac?** Your whole screen while Skyfall runs (or one app's windows in Private mode), your voice while you hold the talk shortcut (⌃Space by default) or while Live is on, and the text of the app you are using, sent to the providers you picked. See [What leaves your computer](#what-leaves-your-computer). There is no telemetry. Pick a local model if nothing should leave the machine.
 
@@ -476,7 +463,7 @@ Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 **The app says it cannot find its brain.** Run `make app` in the Skyfall folder (it records where the brain lives), then click Retry. `make doctor` explains anything else that is missing.
 
-**Windows or Linux?** In preview. Skyfall runs on macOS 14 or later, and v0.2.0 adds a Windows preview (an MSI installer, not signed yet) and a Linux preview (an AppImage for X11 and Wayland), on the [releases page](https://github.com/rushmanthnalluri/sky-fall/releases). Both still need more testing on real machines, so expect rough edges and please report what you find.
+**Windows or Linux?** Build the [Windows desktop app](#windows-desktop) or use the [Rust clients](clients/README.md). Linux support is a preview.
 
 <a id="intel-mac"></a>**Intel Mac?** Not supported in v0.2.0, and not tested. `Skyfall-macOS.dmg` is built for Apple silicon only. A source install (`make app`) stops at the `cryptography` package: since version 49 it ships no ready-made wheel for Intel Macs, so pip builds it, which needs a Rust toolchain and OpenSSL 3 (macOS only has LibreSSL). Skyfall does not pin an older `cryptography` because those versions have known security advisories. To try anyway, at your own risk: install Rust with [rustup](https://rustup.rs) and OpenSSL 3 (for example Homebrew's `openssl@3` formula), then run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (the [cryptography install docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos) have the details). Other parts may still not work on an Intel Mac.
 

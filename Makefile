@@ -221,6 +221,9 @@ ci-schema: venv
 	$(PY) -m pytest $(PYTEST_ARGS) tests/test_protocol_spec.py
 
 ci-python: venv
+ifeq ($(shell uname -s),Darwin)
+	@if command -v uv >/dev/null 2>&1; then uv pip install --quiet --python $(PY) -e '.[desktop]'; else $(PY) -m pip install --quiet --disable-pip-version-check -e '.[desktop]'; fi
+endif
 	@mkdir -p .scratch/coverage  # also --basetemp's parent (.scratch)
 	$(PY) -m coverage run -m pytest $(PYTEST_ARGS)
 	@echo "line coverage (%), floor $(COV_FAIL_UNDER):"

@@ -1,0 +1,155 @@
+"""Windows sessions use the CLI engine with in-memory storage and explicit screen scope."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import Callable
+from dataclasses import replace
+from urllib.parse import urlsplit
+
+from .. import cli
+from ..audio import local_speech
+from ..config import Config, split_spec
+from ..redact import redact
+from ..safety import KillSwitch
+from ..types import DisplayGeometry
+
+DEMO = "fake:demo"
+VOICE_MODEL = "whisper:small"
+MODELS = {
+    "Offline demo": DEMO,
+    "Ollama": "ollama:gemma3:4b",
+    "LM Studio": "lmstudio:local-model",
+    "Gemini": cli.DEFAULT_PING_MODELS["gemini"],
+    "OpenRouter": Config().provider,
+    "OpenAI": cli.DEFAULT_PING_MODELS["openai"],
+    "Anthropic": cli.DEFAULT_PING_MODELS["anthropic"],
+}
+
+
+class SampleScreen:
+    name = "sample"
+
+    def grab(self, display, max_edge):
+        from PIL import Image
+
+        return Image.new("RGB", (1280, 720), "#173661")
+
+
+class Session:
+    def __init__(self, cfg: Config, provider: str, task: str, display: int, live: bool, emit: Callable[[str], None]):
+        vendor, model = split_spec(provider)
+        self.demo = provider == DEMO
+        if self.demo and live:
+            raise ValueError("The demo can only run in Preview.")
+        if not self.demo and (vendor not in {split_spec(s)[0] for s in MODELS.values()} - {"fake"} or not model):
+            raise ValueError("Choose a supported provider and enter a model name.")
+        if not self.demo and not task.strip():
+            raise ValueError("Enter a task or dictate a draft first.")
+        if not cli._vendor_has_key(cfg, provider):
+            names = cfg.key_envs.get(vendor, [])
+            raise ValueError(f"Set {' or '.join(names)} in your environment and restart Skyfall.")
+        self.destination = "No screen access"
+        if not self.demo:
+            endpoint = urlsplit(cfg.base_url(vendor))
+            if not endpoint.hostname:
+                raise ValueError("Missing provider endpoint.")
+            self.destination = f"{endpoint.scheme}://{endpoint.netloc}"
+        self.cfg = replace(
+            cfg,
+            provider=provider,
+            display=display,
+            decider="local",
+            confirmations=True,
+            risk_check="mutating",
+            dry_run=not live,
+        )
+        self.task = "Run the sample" if self.demo else task.strip()
+        self.stop = KillSwitch()
+        self.emit = emit
+        self.screen: DisplayGeometry | None = None
+        self.result = None
+        self.live = live
+
+    def capture(self):
+        if self.demo:
+            return DisplayGeometry(1, 0, 0, 1280, 720, 1), SampleScreen()
+        from ..capture.backends import make_backend
+        from ..capture.displays import pick_display
+
+        if self.cfg.display < 1 or self.screen is None:
+            raise ValueError("Choose a display before sharing.")
+        display = pick_display(self.cfg.display)
+        if display != self.screen:
+            raise ValueError("The displays changed. Select a display again.")
+        return display, make_backend("auto", self.cfg.exclude_bundle_ids)
+
+    def select_screen(self, screen: DisplayGeometry):
+        self.screen = screen
+
+    def __call__(self, line: str):
+        self.emit(redact(line))
+
+    raw = __call__
+
+    async def confirm(self, cmd, verdict) -> bool:
+        # A model driving this desktop must never click its own approval.
+        self.stop.trigger(f"Finish this step yourself. {verdict.reason}")
+        return False
+
+    async def run(self) -> int:
+        if not self.demo:
+            await asyncio.sleep(0.4)  # Let Windows minimize the workspace before capturing.
+        if self.stop.stopped:
+            return 1
+        args = cli.build_parser().parse_args(["run", "--quiet"])
+        args.live, args.text, args.no_tap = self.live, self.task, self.demo
+        job = asyncio.create_task(cli._run_async(args, self.cfg, desktop=self))
+        try:
+            while not job.done():
+                if self.stop.stopped:
+                    job.cancel()
+                    break
+                await asyncio.wait([job], timeout=0.08)
+            return await job
+        except asyncio.CancelledError:
+            if self.stop.stopped:
+                return 1
+            raise
+        finally:
+            if not job.done():
+                job.cancel()
+                await asyncio.gather(job, return_exceptions=True)
+
+
+async def dictate(
+    finish: threading.Event, cancel: threading.Event, language: str, *, sources=None, transcriber=None
+) -> str:
+    """Record one bounded utterance. Nothing is sent or typed on completion."""
+    from ..audio.sources import mic_chunks
+    from contextlib import aclosing
+
+    rate = 16000
+    samples = bytearray()
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 60
+    async with aclosing((sources or mic_chunks)(rate)) as chunks:
+        while not (cancel.is_set() or finish.is_set()) and loop.time() < deadline:
+            try:
+                async with asyncio.timeout(3):
+                    frame, hz = await anext(chunks)
+            except StopAsyncIteration:
+                break
+            except TimeoutError:
+                raise RuntimeError("No microphone input. Check your recording device.") from None
+            if hz != rate:
+                raise ValueError("Unexpected microphone sample rate.")
+            samples.extend(frame)
+            if len(samples) >= 60 * rate * 2:
+                break
+    if cancel.is_set() or not samples:
+        return ""
+    model = transcriber or local_speech.LocalTranscription(VOICE_MODEL, language)
+    text = await model.transcribe(bytes(samples), rate)
+    return "" if cancel.is_set() else text.strip()

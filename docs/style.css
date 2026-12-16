@@ -1,35 +1,45 @@
-/* Skyfall site. No web fonts, no scripts: system fonts, light and dark. */
+@font-face {
+  font-family:"Plus Jakarta Sans";
+  font-weight:200 800;
+  font-style:normal;
+  font-display:swap;
+  src:url("assets/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
+}
+:focus-visible { outline:3px solid #108cbb; outline-offset:4px }
+.night :focus-visible { outline-color:#8efffa }
+.night .example :focus-visible { outline-color:#173896 }
+article { overflow-wrap:anywhere }
 :root {
-  --bg: #fbfaf8;
+  --bg: #f7f9fe;
   --surface: #ffffff;
-  --ink: #16171b;
-  --muted: #5d6069;
-  --line: #e7e4df;
-  --accent: #ec5a2c;
+  --ink: #132448;
+  --muted: #50617c;
+  --line: #dce4f2;
+  --accent: #254fc2;
   --accent-ink: #ffffff;
-  --code-bg: #16171b;
+  --code-bg: #132448;
   --code-ink: #f2f1ee;
-  --mark: #fff1ea;
+  --mark: #e9f0ff;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #111215;
-    --surface: #17181c;
-    --ink: #eeedea;
-    --muted: #a3a5ad;
-    --line: #2a2c32;
-    --accent: #ff7a45;
-    --accent-ink: #16171b;
+    --bg: #0d162b;
+    --surface: #15223b;
+    --ink: #f2f6ff;
+    --muted: #b9c7df;
+    --line: #2e405f;
+    --accent: #9abfff;
+    --accent-ink: #132448;
     --code-bg: #0b0c0e;
-    --code-ink: #eeedea;
-    --mark: #2a1a13;
+    --code-ink: #f2f6ff;
+    --mark: #192d50;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --bg: #111215; --surface: #17181c; --ink: #eeedea; --muted: #a3a5ad; --line: #2a2c32;
-  --accent: #ff7a45; --accent-ink: #16171b; --code-bg: #0b0c0e; --code-ink: #eeedea; --mark: #2a1a13;
+  --bg: #0d162b; --surface: #15223b; --ink: #f2f6ff; --muted: #b9c7df; --line: #2e405f;
+  --accent: #9abfff; --accent-ink: #132448; --code-bg: #0b0c0e; --code-ink: #f2f6ff; --mark: #192d50;
   color-scheme: dark;
 }
 
@@ -39,7 +49,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+  font: 17px/1.6 "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 a { color: inherit; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 3px; }
@@ -51,9 +61,9 @@ img { max-width: 100%; height: auto; display: block; }
 
 /* header */
 .top { border-bottom: 1px solid var(--line); }
-.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; max-width: 1040px; }
+.top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 76px; max-width: 1120px; }
 .brand { display: flex; align-items: center; text-decoration: none; }
-.brand img { height: 24px; width: auto; }
+.brand img { height: 32px; width: auto; }
 .brand .dark { display: none; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .brand .light { display: none; }
@@ -96,7 +106,7 @@ li { margin-bottom: 6px; }
 .small { font-size: 15px; }
 
 .verdict {
-  background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+  background: var(--surface); border: 1px solid var(--line);
   border-radius: 12px; padding: 20px 22px; margin: 0 0 24px;
 }
 .verdict p:last-child, .verdict ul:last-child { margin-bottom: 0; }

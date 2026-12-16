@@ -840,8 +840,41 @@ def test_mac_front_pid_is_none_when_lsappinfo_fails(monkeypatch):
     assert MacFrontApp().front_pid() is None
 
 
-def test_only_macos_has_a_front_app_reader(monkeypatch):
+def test_windows_refocus_binds_window_and_owner():
+    class Windows:
+        hwnd = 0x123456789
+        owner = 123
+
+        def GetForegroundWindow(self):
+            return self.hwnd
+
+        def GetWindowThreadProcessId(self, hwnd, ref):
+            ref._obj.value = self.owner
+            return 10
+
+        def SetForegroundWindow(self, hwnd):
+            self.hwnd = hwnd
+            return True
+
+    api = Windows()
+    front = focus.WindowsFrontApp(api)
+    target = front.front_pid()
+    api.hwnd += 1
+    assert front.front_pid() != target
+    assert bring_to_front(front, target, sleep=lambda _: None) == "activate"
+    api.owner += 1
+    assert not front.activate(target)
+    assert not front.open_app(target)
+    api.hwnd = 0
+    assert front.front_pid() is None
+
+
+def test_platform_front_app_readers(monkeypatch):
+    reader = object()
+    monkeypatch.setattr(focus, "WindowsFrontApp", lambda: reader)
     monkeypatch.setattr(focus.sys, "platform", "win32")
+    assert make_front_app() is reader
+    monkeypatch.setattr(focus.sys, "platform", "linux")
     assert make_front_app() is None
     monkeypatch.setattr(focus.sys, "platform", "darwin")
     assert isinstance(make_front_app(), MacFrontApp)

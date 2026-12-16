@@ -46,7 +46,15 @@ def run(tmp_path: Path, release: Path, dest: Path, **extra: str) -> subprocess.C
         "SKYFALL_NO_OPEN": "1",
         **extra,
     }
-    return subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
+    shell = shutil.which("sh")
+    if not shell and sys.platform == "win32" and (git := shutil.which("git")):
+        # A standard Git for Windows install only puts Git/cmd on PATH.
+        root = Path(git).resolve().parent.parent
+        tools = root / "usr" / "bin"
+        if (tools / "sh.exe").is_file():
+            shell = str(tools / "sh.exe")
+            env["PATH"] = os.pathsep.join([str(tools), str(root / "mingw64" / "bin"), env["PATH"]])
+    return subprocess.run([shell or "sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
 
 
 def leftovers(tmp_path: Path) -> list[Path]:

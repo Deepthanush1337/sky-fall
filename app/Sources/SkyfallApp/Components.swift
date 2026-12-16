@@ -5,14 +5,30 @@ import SwiftUI
 typealias P = Theme.Palette
 typealias T = Theme.Typography
 
-/// The Drop as a brand mark.
+/// The shooting star used by the desktop app and website.
 struct DropMark: View {
     var size: CGFloat = 16
     var body: some View {
-        DropShape().fill(Theme.Gradient.body(for: .idle))
-            .overlay(DropShape().stroke(.white.opacity(0.9), lineWidth: 1))
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.25, style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 0.22, green: 0.54, blue: 1), Color(red: 0.14, green: 0.24, blue: 0.76)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            Canvas { context, frame in
+                let k = frame.width / 128
+                func ray(_ points: [(CGFloat, CGFloat)], _ color: Color) {
+                    var path = Path()
+                    path.addLines(points.map { CGPoint(x: $0.0 * k, y: $0.1 * k) })
+                    path.closeSubpath()
+                    context.fill(path, with: .color(color))
+                }
+                let ice = Color(red: 0.57, green: 0.95, blue: 0.93)
+                ray([(22,64), (85,23), (43,60)], ice)
+                ray([(64,84), (104,43), (64,106)], ice)
+                ray([(105,21), (65,73), (70,86), (50,80), (28,101), (37,76), (19,70), (48,65)], .white)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
@@ -43,7 +59,7 @@ struct ModeSegments: View {
                         .font(.system(size: 12, weight: mode == m ? .semibold : .regular))
                         .foregroundStyle(disabled ? P.ink3 : P.ink)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 24)
+                        .frame(height: 28)
                         .background {
                             if mode == m {
                                 RoundedRectangle(cornerRadius: Theme.Radius.segment).fill(P.surface)
@@ -131,8 +147,8 @@ struct PrimaryButton: ButtonStyle {
             .padding(.horizontal, 12)
             .frame(height: 28)
             .background(RoundedRectangle(cornerRadius: Theme.Radius.button)
-                .fill(LinearGradient(colors: [P.canopyHi, configuration.isPressed ? P.canopyDeep : P.canopy], startPoint: .top, endPoint: .bottom)))
-            .shadow(color: P.canopy.opacity(0.35), radius: 4, y: 2)
+                .fill(LinearGradient(colors: [OB.action, configuration.isPressed ? Color(red: 0.08, green: 0.18, blue: 0.5) : OB.action], startPoint: .top, endPoint: .bottom)))
+            .shadow(color: P.canopy.opacity(0.12), radius: 3, y: 1)
     }
 }
 

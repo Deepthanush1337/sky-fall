@@ -1,5 +1,7 @@
 # Skyfall for Windows
 
+This guide covers the Rust command-line client. For the graphical workspace with local dictation and per-run Drive consent, see [Windows desktop](../../README.md#windows-desktop).
+
 The Windows client: the shared Rust core (`../core`) plus real Windows
 backends. One binary, `skyfall-windows`, talks to the brain over the loopback
 WebSocket like the macOS app does.

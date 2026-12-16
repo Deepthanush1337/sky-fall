@@ -1,0 +1,345 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-16T15:26:32.3482545Z",
+  "title": "Design System: Skyfall",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Action blue",
+        "canonical": "#2756cf",
+        "tonalRamp": [
+          "#030920",
+          "#071e60",
+          "#0f349d",
+          "#2757d0",
+          "#4f7fee",
+          "#7ea6fa",
+          "#b2cbfd",
+          "#e7effe"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Action blue on hover",
+        "canonical": "#173eab",
+        "tonalRamp": [
+          "#030a1f",
+          "#091f5c",
+          "#143796",
+          "#2d59c8",
+          "#5480e6",
+          "#82a6f4",
+          "#b3cbfc",
+          "#e7effe"
+        ]
+      },
+      "selected": {
+        "role": "primary",
+        "displayName": "Selected page",
+        "canonical": "#e9f0ff",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#23262d",
+          "#3d424d",
+          "#5d6370",
+          "#818692",
+          "#a3a8b1",
+          "#c7cad1",
+          "#edeef0"
+        ]
+      },
+      "selected-ink": {
+        "role": "primary",
+        "displayName": "Selected label",
+        "canonical": "#214eb6",
+        "tonalRamp": [
+          "#030a1e",
+          "#082159",
+          "#123993",
+          "#2c5bc4",
+          "#5482e3",
+          "#82a7f1",
+          "#b1cbfd",
+          "#e7effe"
+        ]
+      },
+      "status": {
+        "role": "secondary",
+        "displayName": "Status teal",
+        "canonical": "#14605f",
+        "tonalRamp": [
+          "#030e0d",
+          "#042d2c",
+          "#064d4c",
+          "#29706f",
+          "#569291",
+          "#86b1b0",
+          "#b5d1d0",
+          "#e7f1f0"
+        ]
+      },
+      "stop": {
+        "role": "secondary",
+        "displayName": "Stop red",
+        "canonical": "#ab3029",
+        "tonalRamp": [
+          "#190403",
+          "#4c0706",
+          "#7e0e0e",
+          "#ac312a",
+          "#cf5f53",
+          "#e38d82",
+          "#f5bab1",
+          "#fde9e6"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Navy ink",
+        "canonical": "#17284a",
+        "tonalRamp": [
+          "#070b13",
+          "#1c263b",
+          "#314263",
+          "#4f638a",
+          "#7386ab",
+          "#99a8c5",
+          "#c0cbde",
+          "#ebeff5"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted blue",
+        "canonical": "#536480",
+        "tonalRamp": [
+          "#080b11",
+          "#1e2736",
+          "#35435a",
+          "#536480",
+          "#7787a2",
+          "#9ca8bd",
+          "#c2cbd9",
+          "#eceff3"
+        ]
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Workspace canvas",
+        "canonical": "#f6f8fc",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252628",
+          "#414245",
+          "#626367",
+          "#848689",
+          "#a6a8aa",
+          "#cacacc",
+          "#eeeeef"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "White surface",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262626",
+          "#424242",
+          "#636363",
+          "#868686",
+          "#a8a8a8",
+          "#cacaca",
+          "#eeeeee"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Control border",
+        "canonical": "#cdd7e8",
+        "tonalRamp": [
+          "#0a0b0e",
+          "#22272e",
+          "#3b434f",
+          "#5b6472",
+          "#7e8795",
+          "#a2a8b3",
+          "#c6cbd2",
+          "#edeef1"
+        ]
+      },
+      "night": {
+        "role": "secondary",
+        "displayName": "Night sky",
+        "canonical": "#102555",
+        "tonalRamp": [
+          "#060b15",
+          "#182542",
+          "#2b416e",
+          "#486297",
+          "#6d86b8",
+          "#94a8cf",
+          "#bdcbe6",
+          "#eaeff7"
+        ]
+      },
+      "mint": {
+        "role": "secondary",
+        "displayName": "Install mint",
+        "canonical": "#a4fff2",
+        "tonalRamp": [
+          "#010e0c",
+          "#022e29",
+          "#014e47",
+          "#127269",
+          "#46968c",
+          "#7cb4ac",
+          "#afd3cd",
+          "#e6f1ef"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Page title",
+        "purpose": "History and Voice setup."
+      },
+      "heading": {
+        "displayName": "Section heading",
+        "purpose": "Model and mode, Activity and Whisper Small."
+      },
+      "body": {
+        "displayName": "Workspace text",
+        "purpose": "Windows interface and activity log."
+      },
+      "muted": {
+        "displayName": "Supporting text",
+        "purpose": "Scope and instructions."
+      },
+      "web-body": {
+        "displayName": "Web body",
+        "purpose": "Guides and homepage copy."
+      }
+    },
+    "shadows": [
+      {
+        "name": "example",
+        "value": "0 18px 60px #0c1d5344",
+        "purpose": "Homepage example plan."
+      },
+      {
+        "name": "workspace",
+        "value": "0 12px 65px #142c6421",
+        "purpose": "Windows screenshot on the homepage."
+      }
+    ],
+    "motion": [
+      {
+        "name": "snappy",
+        "value": "spring(response: 0.28, dampingFraction: 0.82)",
+        "purpose": "Mac controls."
+      },
+      {
+        "name": "buddy",
+        "value": "spring(response: 0.42, dampingFraction: 0.72)",
+        "purpose": "Mac companion."
+      },
+      {
+        "name": "reduced",
+        "value": "0.2s ease-out",
+        "purpose": "Mac substitute for springs with Reduce Motion enabled."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "Narrow columns",
+        "value": "960px"
+      },
+      {
+        "name": "Stacked homepage",
+        "value": "800px"
+      },
+      {
+        "name": "Compact guide navigation",
+        "value": "640px"
+      },
+      {
+        "name": "Compact example",
+        "value": "530px"
+      },
+      {
+        "name": "Stacked facts",
+        "value": "480px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Run demo",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Start the offline Windows example.",
+      "html": "<button type=\"button\" class=\"ds-primary\"><svg width=\"19\" height=\"19\" aria-hidden=\"true\" viewBox=\"0 0 24 24\"><path stroke=\"white\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\" fill=\"none\" d=\"M6 4l13 8-13 8Z\"/></svg>Run demo</button>",
+      "css": ".ds-primary{display:inline-flex;align-items:center;gap:5px;font:500 14px/20px 'Segoe UI',sans-serif;color:#17284a;background:#fff;border:1px solid #cdd7e8;border-radius:8px;padding:8px 12px;cursor:pointer;background:#2756cf;color:#fff;font-weight:600;border-color:#2756cf;padding:10px 20px}.ds-primary:hover{background:#173eab}.ds-primary:active{background:#173eab}.ds-primary:focus-visible{outline:2px solid #112c74;outline-offset:-2px}.ds-primary:disabled{background:#edf1f8;color:#657590;border-color:#dce3ed;cursor:default}"
+    },
+    {
+      "name": "Use my own task",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Move from the demo to an editable draft.",
+      "html": "<button type=\"button\" class=\"ds-secondary\"><svg width=\"19\" height=\"19\" aria-hidden=\"true\" viewBox=\"0 0 24 24\"><path stroke=\"#31578c\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\" fill=\"none\" d=\"M5 12h14m-6-6 6 6-6 6\"/></svg>Use my own task</button>",
+      "css": ".ds-secondary{display:inline-flex;align-items:center;gap:5px;font:500 14px/20px 'Segoe UI',sans-serif;color:#17284a;background:#fff;border:1px solid #cdd7e8;border-radius:8px;padding:8px 12px;cursor:pointer;}.ds-secondary:hover{background:#eef4ff;border-color:#8da6df}.ds-secondary:active{background:#dce8ff}.ds-secondary:focus-visible{outline:2px solid #3775ec;outline-offset:-2px}.ds-secondary:disabled{background:#edf1f8;color:#657590;border-color:#dce3ed;cursor:default}"
+    },
+    {
+      "name": "Stop",
+      "kind": "button",
+      "refersTo": "button-stop",
+      "description": "Replace the main action during a task.",
+      "html": "<button type=\"button\" class=\"ds-stop\">Stop</button>",
+      "css": ".ds-stop{display:inline-flex;align-items:center;gap:5px;font:500 14px/20px 'Segoe UI',sans-serif;color:#17284a;background:#fff;border:1px solid #cdd7e8;border-radius:8px;padding:8px 12px;cursor:pointer;background:#ab3029;color:#fff;font-weight:600}.ds-stop:hover{border-color:#8da6df}.ds-stop:active{background:#ab3029}.ds-stop:focus-visible{outline:2px solid #3775ec;outline-offset:-2px}.ds-stop:disabled{background:#edf1f8;color:#657590;border-color:#dce3ed;cursor:default}"
+    },
+    {
+      "name": "Windows navigation",
+      "kind": "nav",
+      "refersTo": "nav-selected",
+      "description": "Show the active page beneath the shooting star.",
+      "html": "<nav class=\"ds-rail\" aria-label=\"Skyfall\"><div class=\"ds-brand\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"36\" height=\"36\" aria-hidden=\"true\" viewBox=\"0 0 128 128\"><defs><linearGradient id=\"ds-brand-sky\" x2=\".8\" y2=\"1\"><stop stop-color=\"#388afe\"/><stop offset=\"1\" stop-color=\"#233cc2\"/></linearGradient></defs><rect width=\"128\" height=\"128\" rx=\"32\" fill=\"url(#ds-brand-sky)\"/><path fill=\"#91f3ee\" d=\"M22 64 85 23 43 60Z M64 84l40-41-40 63Z\"/><path fill=\"#fff\" d=\"M105 21 68 69Q62 77 70 86L53 81Q49 80 44 85L28 101 36 81Q38 76 32 74L19 70 44 66Q49 65 54 61Z\"/></svg>Skyfall</div><button type=\"button\" aria-current=\"page\"><svg width=\"19\" height=\"19\" aria-hidden=\"true\" viewBox=\"0 0 24 24\"><path stroke=\"#31578c\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\" fill=\"none\" d=\"M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M9 12h6m-3-3v6\"/></svg>Workspace</button><button type=\"button\"><svg width=\"19\" height=\"19\" aria-hidden=\"true\" viewBox=\"0 0 24 24\"><path stroke=\"#31578c\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\" fill=\"none\" d=\"M3 11a9 9 0 1 1 2.5 7M3 5v6h6m3-4v5l3 2\"/></svg>History</button><button type=\"button\"><svg width=\"19\" height=\"19\" aria-hidden=\"true\" viewBox=\"0 0 24 24\"><path stroke=\"#31578c\" stroke-width=\"1.8\" stroke-linejoin=\"round\" stroke-linecap=\"round\" fill=\"none\" d=\"M9 5a3 3 0 1 1 6 0v7a3 3 0 1 1-6 0ZM5 11a7 7 0 1 0 14 0M12 18v4m-3 0h6\"/></svg>Voice setup</button></nav>",
+      "css": ".ds-rail{box-sizing:border-box;width:195px;display:grid;gap:6px;padding:28px 14px 22px;background:white;border-right:1px solid #dfe5f1;color:#17284a;font-family:'Segoe UI',sans-serif}.ds-brand{display:flex;align-items:center;gap:10px;font-size:23px;font-weight:700;letter-spacing:-.6px;margin-bottom:28px}.ds-rail button{display:flex;align-items:center;gap:5px;font:500 14px/20px 'Segoe UI',sans-serif;cursor:pointer;background:white;color:#49607c;border:2px solid transparent;border-radius:8px;padding:11px}.ds-rail button:hover{background:#eef4ff}.ds-rail button:active{background:#dce8ff}.ds-rail button[aria-current]{color:#214eb6;background:#e9f0ff;font-weight:600}.ds-rail button:focus-visible{outline:none;border-color:#3775ec}"
+    },
+    {
+      "name": "Task draft",
+      "kind": "input",
+      "refersTo": "draft",
+      "description": "Edit a task before sharing a display.",
+      "html": "<textarea class=\"ds-draft\" aria-label=\"Task draft\" placeholder=\"Describe what you want to do on this screen…\"></textarea>",
+      "css": ".ds-draft{display:block;width:100%;box-sizing:border-box;min-height:90px;max-height:168px;resize:vertical;padding:10px;font:16px 'Segoe UI',sans-serif;color:#17284a;background:#fff;border:1px solid #cdd7e8;border-radius:12px}.ds-draft::placeholder{color:#566581}.ds-draft:hover,.ds-draft:active{cursor:text}.ds-draft:focus-visible{outline:2px solid #3775ec;outline-offset:-2px}.ds-draft::selection{color:#fff;background:#2552c2}"
+    },
+    {
+      "name": "New task",
+      "kind": "custom",
+      "refersTo": "horizon",
+      "description": "Frame the workspace title against the mountain horizon.",
+      "html": "<div class=\"ds-horizon\"><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100%\" height=\"100%\" aria-hidden=\"true\" viewBox=\"0 0 900 186\" preserveAspectRatio=\"none\"><defs><linearGradient id=\"ds-horizon-sky\" x1=\"0\" y1=\".3\" x2=\"1\" y2=\".7\"><stop stop-color=\"#102555\"/><stop offset=\".48\" stop-color=\"#19397a\"/><stop offset=\"1\" stop-color=\"#407df5\"/></linearGradient><radialGradient id=\"ds-horizon-glow\" cx=\".78\" cy=\".9\" r=\".52\"><stop stop-color=\"#ffceaa\"/><stop offset=\".32\" stop-color=\"#b4d9ff\"/><stop offset=\"1\" stop-color=\"#508afa\" stop-opacity=\"0\"/></radialGradient><linearGradient id=\"ds-horizon-tail\" x1=\"0\" y1=\"1\" x2=\"1\" y2=\"0\"><stop stop-color=\"#fff\"/><stop offset=\"1\" stop-color=\"#fff\" stop-opacity=\"0\"/></linearGradient></defs><rect width=\"900\" height=\"186\" fill=\"url(#ds-horizon-sky)\"/><rect width=\"900\" height=\"186\" fill=\"url(#ds-horizon-glow)\"/><g fill=\"white\"><circle cx=\"255\" cy=\"26\" r=\".9\"/><circle cx=\"382\" cy=\"86\" r=\".6\"/><circle cx=\"530\" cy=\"108\" r=\".9\"/><circle cx=\"438\" cy=\"25\" r=\"1.1\"/><circle cx=\"452\" cy=\"57\" r=\".8\"/><circle cx=\"631\" cy=\"32\" r=\"1.3\"/><circle cx=\"596\" cy=\"18\" r=\".7\"/><circle cx=\"519\" cy=\"58\" r=\"1.1\"/><circle cx=\"760\" cy=\"23\" r=\".9\"/><circle cx=\"811\" cy=\"86\" r=\"1.2\"/><circle cx=\"745\" cy=\"72\" r=\".7\"/><circle cx=\"875\" cy=\"27\" r=\".9\"/><circle cx=\"628\" cy=\"105\" r=\".9\"/><circle cx=\"554\" cy=\"39\" r=\".9\"/><circle cx=\"399\" cy=\"118\" r=\".8\"/><path d=\"M686 66l3 8 8 2-8 2-3 8-2-8-9-2 9-2Z M476 92l1 4 4 1-4 1-1 4-1-4-4-1 4-1Z M797 38l1 4 4 1-4 1-1 4-1-4-4-1 4-1Z\"/></g><path fill=\"url(#ds-horizon-tail)\" d=\"M686 77 830 -5 689 77Z M536 88 649 18 537 89Z M759 112 883 40 761 113Z\"/><path fill=\"#7694e2\" d=\"M316 186 537 125 570 132 608 118 680 142 736 117 773 122 900 58V186Z\"/><path fill=\"#b9daff\" d=\"m724 122 12-5 37 5-19 2-8 6-8-8-23 9Z M546 141l62-23 38 13-29-4-10 5-5-5Z\"/><path fill=\"#416ad4\" d=\"M422 186 543 149 608 159 649 150 696 158 762 126 802 133 900 85V186Z\"/><path fill=\"#254caa\" d=\"M120 186 354 133 396 139 422 129 616 186Z M647 186 799 136 821 139 900 102V186Z\"/><path fill=\"#142f70\" d=\"M0 174 116 151 174 165 261 137 294 138 345 124 558 186H0Z M699 186 900 128V186Z\"/><path fill=\"#0f2352\" d=\"M0 139 135 164 182 162 298 186H0Z M742 186 860 157 900 162V186Z\"/></svg><strong>New task</strong><span>Start with a preview or let Skyfall act.</span></div>",
+      "css": ".ds-horizon{position:relative;isolation:isolate;overflow:hidden;height:134px;box-sizing:border-box;border-radius:16px;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:0 0 8px 28px;color:#e2edff;font:15px 'Segoe UI',sans-serif}.ds-horizon svg{position:absolute;inset:0;z-index:-1}.ds-horizon strong{font-size:30px;font-weight:700;color:white}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Mountain horizon",
+    "overview": "A white shooting star with mint trails marks the workspace. The mountain skyline sits behind the task title, with the brightest peaks on the right so the words stay legible on the left.\n\nBelow the skyline, the Windows workspace follows the task from model selection to draft, action and activity. The Mac app uses native controls. The homepage pairs the same horizon with an example plan.",
+    "keyCharacteristics": [
+      "A fixed white navigation rail beside a pale blue work area.",
+      "A single blue action that gives way to a red Stop button.",
+      "A written description of what the selected mode can do."
+    ],
+    "rules": [],
+    "dos": [
+      "Do name the destination and selected display before sharing. Keep Cancel as the default.",
+      "Do return a reused task to Preview."
+    ],
+    "donts": [
+      "Don't describe Preview as screen-free. In Windows, the offline demo skips capture.",
+      "Don't rely on color alone to distinguish Preview from Drive."
+    ]
+  }
+}

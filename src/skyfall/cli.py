@@ -9,7 +9,7 @@ import json
 import os
 import sys
 import time
-from contextlib import aclosing
+from contextlib import AsyncExitStack, aclosing
 from pathlib import Path
 from typing import TextIO
 
@@ -714,7 +714,14 @@ def watch_user_input(brain, executor, loop):
     return on_user_input
 
 
-async def _run_async(args, cfg: Config) -> int:
+async def _run_async(args, cfg: Config, *, desktop=None) -> int:
+    # Register resources as they come up. Partial startup, rejected voice
+    # requests, cancellation and provider errors all unwind the same way.
+    async with AsyncExitStack() as resources:
+        return await _run_session(args, cfg, resources, desktop)
+
+
+async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
     from .brain import Brain, BrainConfig, Printer, timing_table
@@ -733,17 +740,31 @@ async def _run_async(args, cfg: Config) -> int:
 
     live = bool(args.live)
     clock = SessionClock()
-    out = Printer(clock)
-    tele = Telemetry(cfg.runs_dir, clock)
+    out = desktop if desktop else Printer(clock)
+    tele = Telemetry(cfg.runs_dir, clock, enabled=desktop is None)
+    resources.callback(tele.close)
+    resources.push_async_callback(aclose_all)
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"skyfall {__version__} | mode={mode} | session {tele.session_id}")
 
-    provider = get_provider(cfg.provider, cfg)
+    try:
+        provider = get_provider(cfg.provider, cfg)
+    except (ValueError, ImportError) as exc:
+        from .redact import redact
+
+        out(f"provider unavailable: {redact(str(exc))}")
+        return 2
     decider_spec = cfg.decider
     if not _vendor_has_key(cfg, decider_spec):
         out(f"decider {decider_spec}: key missing, using offline 'local' decider")
         decider_spec = "local"
-    decider = get_decider(decider_spec, cfg)
+    try:
+        decider = get_decider(decider_spec, cfg)
+    except (ValueError, ImportError) as exc:
+        from .redact import redact
+
+        out(f"decider unavailable: {redact(str(exc))}")
+        return 2
     out(f"provider={provider.name} decider={getattr(decider, 'name', decider_spec)}")
     tele.event(
         "session",
@@ -755,13 +776,15 @@ async def _run_async(args, cfg: Config) -> int:
     )
 
     try:
-        display = pick_display(cfg.display)
-        backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
+        if desktop:
+            display, backend = desktop.capture()
+        else:
+            display = pick_display(cfg.display)
+            backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
     except Exception as exc:
         out(f"capture unavailable: {exc}")
-        tele.close()
         return 2
-    killswitch = KillSwitch()
+    killswitch = desktop.stop if desktop else KillSwitch()
     exec_backend = make_input_backend(live)
     executor = Executor(exec_backend, clock, killswitch, live=live)
     call_soon = asyncio.get_running_loop().call_soon_threadsafe
@@ -789,6 +812,7 @@ async def _run_async(args, cfg: Config) -> int:
         f"capture: {backend.name} display {display.display_id} {display.width_pt:.0f}x{display.height_pt:.0f} {unit} "
         f"@{display.scale:g}x, <= {cfg.max_edge} px, {cfg.fps:g} fps max, change-gated"
     )
+    resources.callback(capturer.stop)
     capturer.start()
 
     gate = SafetyGate(
@@ -796,12 +820,13 @@ async def _run_async(args, cfg: Config) -> int:
         threshold=cfg.risk_threshold,
         timeout_s=cfg.risk_timeout_s,
         mode=cfg.risk_check,
-        confirm=terminal_confirm,
+        confirm=desktop.confirm if desktop else terminal_confirm,
         live=live,
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
         fast_path=cfg.risk_fast_path,
     )
-    tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+    tasks = TaskStore(":memory:" if desktop else Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+    resources.callback(tasks.close)
     from .act.ax import element_chain
     from .act.focus import make_front_app
 
@@ -816,8 +841,8 @@ async def _run_async(args, cfg: Config) -> int:
         tasks=tasks,
         killswitch=killswitch,
         printer=out,
-        cursor=cursor_position,
-        ax_chain=None if sys.platform == "win32" else element_chain,
+        cursor=None if desktop and desktop.demo else cursor_position,
+        ax_chain=None if desktop or sys.platform == "win32" else element_chain,
         # Keyboard lines after a terminal confirmation go back to the target
         # app first (issue #236). Live only: dry-run never asks.
         front_app=make_front_app() if live else None,
@@ -845,16 +870,12 @@ async def _run_async(args, cfg: Config) -> int:
             on_user_input=on_user_input if live else None,
             on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
         ).start()
+        resources.callback(monitor.stop)
         brain.user_idle = monitor.idle_for
         if monitor.error:
             out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")
             if live:
                 out("refusing --live without the input monitor")
-                monitor.stop()
-                tasks.close()
-                tele.close()
-                await aclose_all()
-                capturer.stop()
                 return 2
         else:
             out(
@@ -906,12 +927,9 @@ async def _run_async(args, cfg: Config) -> int:
             tasks.done(request.id)
     finally:
         executor.release_all()
-        capturer.stop()
-        if monitor:
-            monitor.stop()
         if voice_task:
             voice_task.cancel()
-        await aclose_all()
+            await asyncio.gather(voice_task, return_exceptions=True)
 
     if result.status == "unverified":
         out(
@@ -925,6 +943,10 @@ async def _run_async(args, cfg: Config) -> int:
             + (f": {result.summary}" if result.summary else "")
             + (f" [{result.error}]" if result.error else "")
         )
+    ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
+    if desktop:
+        desktop.result = result
+        return 0 if result.status in ok else 1
     print(
         "\nPer-action clocks (ms): obs=observation net=transport inf=inference line=writing the line "
         "disp=dispatch app=app response fb=feedback"
@@ -936,9 +958,6 @@ async def _run_async(args, cfg: Config) -> int:
         f"encode {cs['encode_ms']} ms" + (f", errors {cs['errors']} ({capturer.last_error})" if cs["errors"] else "")
     )
     print(f"log: {tele.path}")
-    tele.close()
-    tasks.close()
-    ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
     return 0 if result.status in ok else 1
 
 
@@ -1270,6 +1289,9 @@ def build_parser() -> argparse.ArgumentParser:
             "--exclude-app", action="append", metavar="BUNDLE_ID", help="hide an app from capture (macOS only)"
         )
         sp.add_argument("--capture-backend", default="auto", choices=["auto", "sck", "mss"])
+
+    desktop = sub.add_parser("desktop", help="open the Windows desktop workspace")
+    desktop.set_defaults(func=cmd_desktop)
 
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
@@ -1678,6 +1700,12 @@ def cmd_speech_model(args):
         return 1
     print("ready", flush=True)
     return 0
+
+
+def cmd_desktop(args):
+    from .desktop import launch
+
+    return launch()
 
 
 def cmd_mcp(args):

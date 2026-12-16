@@ -32,6 +32,7 @@ def test_doctor_reports_explicit_config_errors_before_checking_permissions(kind,
 
 def test_explicit_config_expands_home(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("SKYFALL_MAX_TURNS", raising=False)
     (tmp_path / "skyfall-test.toml").write_text("max_turns = 29\n", encoding="utf-8")
     assert config.load_config("~/skyfall-test.toml").max_turns == 29

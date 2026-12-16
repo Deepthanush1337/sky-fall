@@ -11,11 +11,10 @@ from macOS 14 and may be declined for a process that is not an app with a
 main run loop (the CLI), so when the target is not read back in front the
 app is opened by its bundle id (`/usr/bin/open -b`) and read back again.
 
-macOS only. The frontmost app is read from LaunchServices (`lsappinfo`),
+On macOS the frontmost app is read from LaunchServices (`lsappinfo`),
 which is always current: NSWorkspace's frontmostApplication is refreshed on
-the main run loop, which the CLI does not run, so it can be stale. Other
-platforms have no reader (`make_front_app` returns None): no target is
-recorded and keyboard lines go to whichever app has focus, as before.
+the main run loop, which the CLI does not run, so it can be stale. On Windows the target also includes the exact foreground window.
+A different window of the same application is not interchangeable.
 """
 
 from __future__ import annotations
@@ -141,5 +140,53 @@ def bring_to_front(
     return None
 
 
+class WindowsFrontApp:
+    """Bind confirmations to a specific HWND and its owning process.
+
+    Use an opaque integer for the shared refocus protocol. Never launch a
+    replacement window or adopt a new target from an untrusted window title.
+    """
+
+    def __init__(self, api=None):
+        if api is None:
+            import ctypes
+            from ctypes import wintypes
+
+            api = ctypes.WinDLL("user32", use_last_error=True)
+            api.GetForegroundWindow.restype = wintypes.HWND
+            api.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            api.GetWindowThreadProcessId.restype = wintypes.DWORD
+            api.SetForegroundWindow.argtypes = [wintypes.HWND]
+            api.SetForegroundWindow.restype = wintypes.BOOL
+        self.api = api
+
+    def _target(self, hwnd: int) -> int | None:
+        import ctypes
+        from ctypes import wintypes
+
+        owner = wintypes.DWORD()
+        if not hwnd or not self.api.GetWindowThreadProcessId(hwnd, ctypes.byref(owner)) or not owner.value:
+            return None
+        return (hwnd << 32) | owner.value
+
+    def front_pid(self) -> int | None:
+        return self._target(self.api.GetForegroundWindow())
+
+    def activate(self, pid: int) -> bool:
+        hwnd = pid >> 32
+        return self._target(hwnd) == pid and bool(self.api.SetForegroundWindow(hwnd))
+
+    def open_app(self, pid: int) -> bool:
+        return False
+
+    def bundle_id(self, pid: int) -> str | None:
+        return None
+
+    def app_name(self, pid: int) -> str | None:
+        return None
+
+
 def make_front_app() -> FrontApp | None:
+    if sys.platform == "win32":
+        return WindowsFrontApp()
     return MacFrontApp() if sys.platform == "darwin" else None

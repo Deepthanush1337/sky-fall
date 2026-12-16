@@ -361,7 +361,10 @@ def _checked(key: str, current: Any, value: Any) -> Any:
     elif isinstance(current, float):
         expected, ok = "a number", isinstance(value, (int, float)) and not isinstance(value, bool)
         if ok:
-            value = float(value)
+            try:
+                value = float(value)
+            except OverflowError:
+                raise ValueError(f"config {key!r} must be a finite number") from None
     elif isinstance(current, str):
         expected, ok = "a string", isinstance(value, str)
     elif isinstance(current, list):
@@ -411,7 +414,12 @@ def _apply(cfg: Config, data: dict[str, Any]) -> None:
 
 def _coerce(current: Any, raw: str, env: str = "") -> Any:
     if isinstance(current, bool):
-        return raw.lower() in {"1", "true", "yes", "on"}
+        flag = raw.strip().lower()
+        if flag in {"1", "true", "yes", "on"}:
+            return True
+        if flag in {"0", "false", "no", "off"}:
+            return False
+        raise ConfigError(f"{env or 'value'} must be a boolean (true or false)")
     if isinstance(current, int):
         try:
             return int(raw)
@@ -498,6 +506,19 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
     # A zero-length deque silently drops every frame. A turn needs at least one.
     if not 1 <= cfg.ring_size <= sys.maxsize:
         raise ConfigError(f"ring_size must be between 1 and {sys.maxsize} (check SKYFALL_RING_SIZE or the config file)")
+    for field_info in fields(cfg):
+        value = getattr(cfg, field_info.name)
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ConfigError(f"{field_info.name} must be a finite number")
+    for name in ("fps", "max_edge", "max_seconds", "max_tokens", "partial_every_s", "risk_timeout_s"):
+        if getattr(cfg, name) <= 0:
+            raise ConfigError(f"{name} must be positive")
+    if not 0 <= cfg.risk_threshold <= 1:
+        raise ConfigError("risk_threshold must be between 0 and 1")
+    if not 0 <= cfg.jpeg_quality <= 100:
+        raise ConfigError("jpeg_quality must be between 0 and 100")
+    if cfg.display < 0:
+        raise ConfigError("display must be 0 or a positive display number")
     if cfg.max_turns < 0:
         raise ConfigError(
             "max_turns must be 0 (the mode's default) or more (check --max-turns, SKYFALL_MAX_TURNS or the config file)"

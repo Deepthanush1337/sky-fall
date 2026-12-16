@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "skyfall"
 version = "0.2.0"
-description = "Open-source, model-agnostic voice-and-screen computer-use agent for macOS, with an experimental Windows CLI"
+description = "Open-source, model-agnostic voice-and-screen computer-use agent for Windows and macOS, with a Linux client preview"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
@@ -78,6 +78,8 @@ dependencies = [
 [project.optional-dependencies]
 # Live microphone input. Not needed for --voice-file.
 voice = ["sounddevice==0.5.6"]
+# Native Windows workspace, kept out of the headless brain and its installers.
+desktop = ["PySide6-Essentials==6.10.2", "shiboken6==6.10.2"]
 # On-device speech-to-text (audio/local_speech.py), about 121 MB. Not in the
 # default dependencies: Skyfall.dmg's brain ships with these pins (hashed in
 # scripts/brain-lock.txt) and install.sh adds them on Python 3.12 or 3.13.
@@ -101,7 +103,7 @@ dev = ["pytest==9.2.0", "iniconfig==2.3.1", "packaging==26.4", "pluggy==1.7.0", 
        "coverage==7.18.0"]
 
 [project.urls]
-Homepage = "https://skyfall.run"
+Homepage = "https://github.com/rushmanthnalluri/sky-fall"
 Repository = "https://github.com/rushmanthnalluri/sky-fall"
 
 [project.scripts]
@@ -113,7 +115,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 # tested_models.json: the providers catalog. update_keys.json: public keys that
 # sign the update manifest (design: src/skyfall/update.py).
-skyfall = ["tested_models.json", "update_keys.json"]
+skyfall = ["tested_models.json", "update_keys.json", "desktop/*.svg", "desktop/*.qss"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

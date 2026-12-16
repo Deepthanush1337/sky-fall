@@ -50,7 +50,18 @@ struct HistoryView: View {
             if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
                 detail(t)
             } else {
-                Text(Self.searchTerm(query).isEmpty ? "No tasks yet" : "No tasks match your search").font(T.body).foregroundStyle(P.ink2)
+                if Self.searchTerm(query).isEmpty {
+                    ContentUnavailableView("No tasks yet", systemImage: "clock",
+                                           description: Text("Tasks you start from the menu bar appear here."))
+                } else {
+                    ContentUnavailableView {
+                        Label("No tasks match your search", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("Try a different word from the task title.")
+                    } actions: {
+                        Button("Clear search") { query = "" }
+                    }
+                }
             }
         }
         .tint(P.canopy)
@@ -80,7 +91,7 @@ struct HistoryView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(t.title).font(T.title).foregroundStyle(P.ink)
+                    Text(t.title).font(T.title).foregroundStyle(P.ink).textSelection(.enabled)
                     Text(meta(t, waited: waited)).font(T.caption).foregroundStyle(P.ink2)
                 }
                 if !t.notes.isEmpty {
@@ -104,7 +115,7 @@ struct HistoryView: View {
                         let log = t.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(log, forType: .string)
-                    }.buttonStyle(SecondaryButton())
+                    }.buttonStyle(SecondaryButton()).disabled(t.steps.isEmpty)
                 }
             }
             .padding(20)

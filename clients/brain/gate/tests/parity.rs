@@ -24,11 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use fancy_regex::Regex;
+use serde_json::{Value, json};
 use skyfall_gate::keys::reported_name;
 use skyfall_gate::pattern::{Flags, translate};
 use skyfall_gate::pyclass;
 use skyfall_gate::{Action, Command, Platform, Rules, Verdict, deny_text, normalize_for_deny, windows_deny_text};
-use serde_json::{Value, json};
 
 /// `tests/pending_rust.json`: rule cases (by input) and texts where Python
 /// is stricter until a Python gate fix is ported, each with its PR.
