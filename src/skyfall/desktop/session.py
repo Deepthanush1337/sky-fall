@@ -95,6 +95,8 @@ class Session:
         self.screen: DisplayGeometry | None = None
         self.result = None
         self.live = live
+        self.voice_monitor = None
+        self.navigation = None
 
     def capture(self):
         if self.demo:
@@ -122,7 +124,7 @@ class Session:
         return False
 
     async def run(self) -> int:
-        if not self.demo:
+        if not self.demo and self.voice_monitor is None:
             await asyncio.sleep(0.4)  # Let Windows minimize the workspace before capturing.
         if self.stop.stopped:
             return 1

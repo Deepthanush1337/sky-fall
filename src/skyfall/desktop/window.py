@@ -20,7 +20,9 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
+    QSystemTrayIcon,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -34,6 +36,7 @@ from ..audio import local_speech
 from ..capture.displays import list_displays
 from ..config import load_config, split_spec
 from ..redact import redact
+from .handsfree import drive
 from .session import DEMO, MODELS, VOICE_MODEL, Session, dictate
 
 ASSETS = Path(__file__).parent
@@ -92,6 +95,7 @@ def row(parent, *widgets):
 
 class Worker(QThread):
     message = Signal(str)
+    phase = Signal(str)
 
     def __init__(self, work):
         super().__init__()
@@ -240,6 +244,7 @@ class Workspace(Floating):
         self.records = []
         self.draft = ""
         self.default = "Ollama"
+        self.listening_task = None
         self.pages = QStackedWidget()
         self.nav = []
         self.build_task()
@@ -265,6 +270,7 @@ class Workspace(Floating):
         QShortcut("Ctrl+Return", self, activated=self.submit)
         QShortcut("Ctrl+M", self, activated=self.record)
         QShortcut("Ctrl+D", self, activated=self.record)
+        QShortcut("Ctrl+Shift+D", self, activated=self.start_drive)
         QShortcut("Ctrl+H", self, activated=lambda: self.show_page(1))
         QShortcut("Escape", self, activated=self.escape)
         self.dock(QApplication.screenAt(QCursor.pos()))
@@ -320,19 +326,32 @@ class Workspace(Floating):
         else:
             self.showMinimized()
 
+    def restore_bar(self):
+        if self.worker and self.operation in ("task", "handsfree"):
+            self.indicator.raise_()
+            return
+        self.showNormal()
+        self.dock(QApplication.screenAt(QCursor.pos()))
+        self.raise_()
+        self.activateWindow()
+        self.editor.setFocus()
+
     def summon(self):
+        if QApplication.activeModalWidget() is not None:
+            QApplication.activeModalWidget().raise_()
+            return
         if self.worker:
             if self.operation == "voice":
                 self.record()
+            elif self.operation in ("handsfree", "task"):
+                self.cancel()
+            else:
+                self.restore_bar()
             return
         if self.isActiveWindow() and not self.isMinimized():
             self.showMinimized()
         else:
-            self.showNormal()
-            self.dock(QApplication.screenAt(QCursor.pos()))
-            self.raise_()
-            self.activateWindow()
-            self.editor.setFocus()
+            self.restore_bar()
 
     def sync_log(self):
         self.result_box.setVisible(bool(self.log.toPlainText()) and self.panel.isHidden() and self.listening.isHidden())
@@ -375,9 +394,13 @@ class Workspace(Floating):
         info.setSpacing(6)
         self.provider_hint = label("", "status")
         self.provider_hint.setWordWrap(False)
+        self.drive = button("Voice Drive", self.start_drive, "mic", "link")
+        self.drive.setToolTip("Act on each spoken request after a pause (Ctrl+Shift+D)")
+        self.drive.setIconSize(QSize(16, 16))
         self.demo_button = button("Try demo", self.try_demo, style="link")
         self.custom = button("Use my own task", self.use_model, style="link")
         info.addWidget(self.provider_hint)
+        info.addWidget(self.drive)
         info.addWidget(self.demo_button)
         info.addWidget(self.custom)
         self.outer.addWidget(self.info, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -455,6 +478,13 @@ class Workspace(Floating):
         try:
             cfg = load_config()
             configured = cfg.provider
+            # If the default provider has no key, offer an already configured
+            # vision model. Sharing still requires explicit endpoint consent.
+            if not cli._vendor_has_key(cfg, configured):
+                for candidate in ("Gemini", "OpenAI", "Anthropic", "OpenRouter"):
+                    if cli._vendor_has_key(cfg, MODELS[candidate]):
+                        self.default = candidate
+                        break
             for name, spec in MODELS.items():
                 if spec != DEMO and split_spec(spec)[0] == split_spec(configured)[0]:
                     self.models[name] = configured
@@ -516,6 +546,7 @@ class Workspace(Floating):
         self.editor.setPlainText("Type hello on a sample screen" if self._demo else self.draft)
         self.custom.setVisible(self._demo)
         self.demo_button.setVisible(not self._demo)
+        self.drive.setVisible(not self._demo)
         self.mic.setVisible(not self._demo)
         self.mode_changed()
 
@@ -595,13 +626,13 @@ class Workspace(Floating):
 
     def build_voice(self):
         pane = self.page()
-        pane.addWidget(label("On-device dictation", "title"))
+        pane.addWidget(label("Voice controls", "title"))
         pane.addWidget(
             label(
-                "Record up to one minute. Skyfall adds the transcript to your draft so you can edit it before sharing. Audio stays in memory and never goes to the planner."
+                "Use the mic for an editable draft. Voice Drive acts after each pause and listens again when the task finishes. Both transcribe audio locally."
             )
         )
-        pane.addSpacing(16)
+        pane.addSpacing(4)
         pane.addWidget(label("Whisper Small", "heading"))
         self.voice_info = label("")
         pane.addWidget(self.voice_info)
@@ -632,7 +663,7 @@ class Workspace(Floating):
         if not ready:
             tip = "Use Python 3.12 or 3.13. Run this command in the Skyfall checkout, then restart the app."
         elif local_speech.installed(VOICE_MODEL):
-            tip = "Ready. Click Dictate or press Ctrl+M. Press it again to finish, or Esc to discard."
+            tip = "Ready. Ctrl+D dictates a draft. Ctrl+Shift+D starts Voice Drive. Say “stop” while listening or press Esc twice at any time."
         else:
             tip = "Download about 250 MB from Hugging Face. Skyfall verifies each file before use."
         self.voice_info.setText(tip)
@@ -679,11 +710,21 @@ class Workspace(Floating):
         self.begin("voice", lambda: asyncio.run(dictate(self.finish, self.discard, load_config().stt_language)))
         self.dock(self.screen(), center)
 
-    def submit(self):
+    def start_drive(self):
         if self.worker:
             return
+        if self._demo:
+            self.use_model()
+        if local_speech.problem(VOICE_MODEL) or find_spec("sounddevice") is None:
+            self.show_page(2)
+            return
+        self.submit(handsfree=True)
+
+    def submit(self, *, handsfree=False):
+        if self.worker or (handsfree and self._demo):
+            return
         self.fold()
-        if not self._demo and not self.editor.toPlainText().strip():
+        if not handsfree and not self._demo and not self.editor.toPlainText().strip():
             self.editor.setFocus()
             self.show_page(0)
             return
@@ -691,9 +732,9 @@ class Workspace(Floating):
             session = Session(
                 load_config(),
                 self.spec(),
-                self.editor.toPlainText(),
+                "Voice Drive" if handsfree else self.editor.toPlainText(),
                 self.display.currentIndex() + 1,
-                bool(self.mode.currentIndex()),
+                handsfree or bool(self.mode.currentIndex()),
                 self.activity,
             )
             if not session.demo:
@@ -713,16 +754,30 @@ class Workspace(Floating):
                 box.setText(
                     f"Send your task and full frames of {self.display.currentText()} ({int(screen.width_pt)} × {int(screen.height_pt)}) to {session.destination} for {session.cfg.provider}?"
                 )
+                if handsfree:
+                    box.setWindowTitle("Start Voice Drive?")
+                    box.setText(
+                        f"Let Skyfall click and type after each spoken request on {self.display.currentText()}?"
+                    )
+                    detail = (
+                        f"Requests and full screen images can go to {session.destination} ({session.cfg.provider}). "
+                        "Speech is transcribed locally. Nearby voices can trigger actions. "
+                        "Skyfall listens between tasks for up to 10 minutes, ending after 60 seconds of silence. "
+                        "Press Esc twice or click Stop at any time. Protected steps stop the session."
+                    )
                 box.setInformativeText(detail + " Skyfall will minimize during capture.")
                 box.setStandardButtons(QMessageBox.StandardButton.Cancel)
                 allow = box.addButton(
-                    "Share and drive" if session.live else "Share and preview", QMessageBox.ButtonRole.AcceptRole
+                    "Start Voice Drive" if handsfree else "Share and drive" if session.live else "Share and preview",
+                    QMessageBox.ButtonRole.AcceptRole,
                 )
                 box.setDefaultButton(QMessageBox.StandardButton.Cancel)
                 box.exec()
                 if box.clickedButton() != allow:
                     return
-                self.indicator.status.setText("Driving" if session.live else "Previewing")
+                self.indicator.status.setText(
+                    "Starting Voice Drive" if handsfree else "Driving" if session.live else "Previewing"
+                )
                 self.indicator.stop.setAccessibleName("Stop task")
                 self.indicator.stop.setToolTip("Stop task")
                 self.indicator.dock(self.screen(), self.geometry().center().x())
@@ -732,7 +787,11 @@ class Workspace(Floating):
             self.log.clear()
             self.step = 0
             self.state.setText("Running")
-            self.begin("task", lambda: asyncio.run(session.run()))
+            if handsfree:
+                self.listening_task = None
+                self.begin("handsfree", lambda: asyncio.run(drive(session, self.worker.phase.emit)))
+            else:
+                self.begin("task", lambda: asyncio.run(session.run()))
         except Exception as exc:
             self.state.setText("Check setup")
             self.log.setPlainText(redact(str(exc)))
@@ -740,8 +799,21 @@ class Workspace(Floating):
     def activity(self, line):
         self.worker.message.emit(line)
 
+    def show_phase(self, text):
+        if self.operation != "handsfree" or not self.worker or self.discard.is_set():
+            return
+        center = self.indicator.geometry().center().x()
+        self.indicator.status.setText(f"Voice Drive · {text}")
+        self.indicator.dock(self.indicator.screen(), center)
+        self.state.setText(text)
+
     def show_message(self, line):
-        if self.operation == "install":
+        if self.operation == "handsfree" and line.startswith("voice request: "):
+            self.save_voice_task()
+            self.listening_task = line.removeprefix("voice request: ")
+            self.step = 0
+            self.log.setPlainText(self.listening_task)
+        elif self.operation == "install":
             self.voice_log.setText(line)
         elif line.startswith(
             (
@@ -785,7 +857,7 @@ class Workspace(Floating):
 
     def begin(self, operation, work):
         self.operation = operation
-        for item in (self.chip, self.badge, self.demo_button, self.hide_bar):
+        for item in (self.chip, self.badge, self.demo_button, self.drive, self.hide_bar):
             item.setEnabled(False)
         if operation == "voice":
             self.shell.hide()
@@ -794,6 +866,7 @@ class Workspace(Floating):
         self.discard, self.finish = threading.Event(), threading.Event()
         self.worker = Worker(work)
         self.worker.message.connect(self.show_message)
+        self.worker.phase.connect(self.show_phase)
         self.worker.finished.connect(self.complete)
         for widget in [
             *self.nav,
@@ -820,7 +893,22 @@ class Workspace(Floating):
                 self.listening.stop.setEnabled(False)
             if self.session:
                 self.session.stop.trigger("Stopped by user")
+                self.indicator.status.setText("Stopping…")
             self.state.setText("Stopping…")
+
+    def save_voice_task(self):
+        if self.listening_task:
+            self.save_task(self.listening_task)
+            self.listening_task = None
+
+    def save_task(self, task):
+        self.records.insert(0, (self.previous, task, self.log.toPlainText(), self.session.cfg.provider))
+        self.history.insertItem(0, f"{datetime.now():%H:%M}  ·  {self.previous}  ·  {task[:65]}")
+        if len(self.records) > 20:
+            self.records.pop()
+            self.history.removeItem(20)
+        self.history.setCurrentIndex(0)
+        self.view_record(0)
 
     def complete(self):
         worker = self.worker
@@ -833,7 +921,7 @@ class Workspace(Floating):
         self.go.show()
         self.stop.hide()
         self.cancel_install.hide()
-        for item in (self.chip, self.badge, self.demo_button, self.hide_bar):
+        for item in (self.chip, self.badge, self.demo_button, self.drive, self.hide_bar):
             item.setEnabled(True)
         self.indicator.hide()
         self.indicator.stop.setEnabled(True)
@@ -877,13 +965,11 @@ class Workspace(Floating):
                 if result
                 else "Run failed"
             )
-            self.records.insert(0, (self.previous, session.task, self.log.toPlainText(), session.cfg.provider))
-            self.history.insertItem(0, f"{datetime.now():%H:%M}  ·  {self.previous}  ·  {session.task[:65]}")
-            if len(self.records) > 20:
-                self.records.pop()
-                self.history.removeItem(20)
-            self.history.setCurrentIndex(0)
-            self.view_record(0)
+            if self.operation == "handsfree":
+                self.save_voice_task()
+                self.state.setText("Voice Drive ended")
+            else:
+                self.save_task(session.task)
             self.session = None
             self.mode.blockSignals(True)
             self.mode.setCurrentIndex(0)
@@ -949,15 +1035,66 @@ class SummonShortcut(QAbstractNativeEventFilter):
             self.name = None
 
 
+def existing_bar(name):
+    from PySide6.QtNetwork import QLocalSocket
+
+    client = QLocalSocket()
+    client.connectToServer(name)
+    if not client.waitForConnected(500):
+        return False
+    client.disconnectFromServer()
+    return True
+
+
+def tray_icon(window, shortcut):
+    tray = QSystemTrayIcon(orb(), window)
+    hint = shortcut.name or "Click to open"
+    tray.setToolTip(f"Skyfall · {hint}")
+    menu = QMenu(window)
+    menu.addAction(f"Show Skyfall   {hint}", window.restore_bar)
+    menu.addAction("Stop", window.cancel)
+    menu.addSeparator()
+    menu.addAction("Quit Skyfall", window.close)
+    tray.setContextMenu(menu)
+    tray.activated.connect(
+        lambda reason: window.restore_bar() if reason == QSystemTrayIcon.ActivationReason.Trigger else None
+    )
+    tray.show()
+    return tray
+
+
 def main():
+    import os
+    from PySide6.QtNetwork import QLocalServer
+
     app = QApplication([])
     app.setStyle("Fusion")
+    # Relaunching the shortcut should recall the owner of Ctrl+Space, not
+    # leave a second window with a different key binding.
+    name = "skyfall-bar-" + os.environ.get("USERNAME", "desktop")
+    if existing_bar(name):
+        return 0
+    server = QLocalServer()
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
     window = Workspace()
+
+    def restore():
+        while server.hasPendingConnections():
+            peer = server.nextPendingConnection()
+            peer.disconnectFromServer()
+            peer.deleteLater()
+        window.restore_bar()
+
+    server.newConnection.connect(restore)
+    server.listen(name)
     shortcut = SummonShortcut(window)
     app.installNativeEventFilter(shortcut)
+    tray = tray_icon(window, shortcut)
     try:
         window.show()
         return app.exec()
     finally:
+        tray.hide()
+        server.close()
         app.removeNativeEventFilter(shortcut)
         shortcut.release()

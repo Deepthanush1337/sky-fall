@@ -37,14 +37,17 @@ py -3.12 -m venv .venv
 
 Next time, double-click **Skyfall.cmd**. For a smaller text-only installation, use `.[desktop]` in the pip command.
 
-The floating bar opens at the top of the screen. Drag the bar to a corner or back to the center. **Ctrl+Space** shows or minimizes it. If that shortcut is taken, Skyfall tries **Ctrl+Alt+Space**. Hover over the blue orb to see the assignment. Click the orb or the mode name to open controls, history and voice setup.
+The floating bar opens at the top of the screen. Drag the bar to a corner or back to the center. While Skyfall is running, **Ctrl+Space** shows or minimizes the idle bar. Click the Skyfall tray icon or launch **Skyfall.cmd** again to bring it back. If that shortcut is taken, Skyfall tries **Ctrl+Alt+Space**. Hover over the blue orb to see the assignment. Click the orb or the mode name to open controls, history and voice setup.
 
 1. Choose **Try demo** for an offline example with a synthetic display. The demo uses neither the microphone nor your desktop.
 2. Choose **Use my own task**, open **Preview** and select a provider, vision model ID and display. Run Ollama or LM Studio with a loaded model, or set the cloud provider's API key in your environment before starting Skyfall. The app shows the destination before sharing.
 3. Type a task, or open **Voice setup** to download the verified Whisper Small files (about 250 MB). Press **Ctrl+D** or **Ctrl+M** to start or finish local dictation, or **Esc** to discard it. The transcript goes into an editable draft. Dictation never types into another app.
 4. Press **Enter** to review sharing or **Shift+Enter** for a new line. **Preview** shares the request and selected display with the model. It posts no input. **Drive** requires a separate confirmation and plans again on the current screen. Its actions can differ from the preview. Press **Esc twice** to stop. Hooks may miss input in elevated apps. If a protected action needs approval, Skyfall stops so you can finish it yourself.
+5. For successive tasks without pressing Enter, click **Voice Drive** below the bar or press **Ctrl+Shift+D** in Skyfall. Review the display and model, then choose **Start Voice Drive** once. When you see **Listening**, say "scroll down" and pause for about a second. Wait for **Listening** to return before speaking again. Skyfall handles basic scrolling, zoom and tab switching locally. Other requests can send the transcript and screen to the displayed provider automatically.
 
-**Screen scope matters.** Both modes share the entire selected display, including other apps and sensitive fields. Close private windows first. The desktop app keeps its last 20 runs in memory and clears them on exit. The separate CLI writes local task and timing logs. The [Rust client](clients/windows/README.md) supports single-app capture and has its own build process.
+Nearby voices can trigger actions. Say "stop" while listening, click **Stop**, press **Ctrl+Space** during a task or press **Esc twice** to end Voice Drive. The session ends after one minute of silence or ten minutes total. Protected steps and questions return you to the bar.
+
+**Screen scope matters.** Model requests share the entire selected display, including other apps and sensitive fields. Close private windows first. The desktop app keeps its last 20 runs in memory and clears them on exit. The separate CLI writes local task and timing logs. The [Rust client](clients/windows/README.md) supports single-app capture and has its own build process.
 
 ### macOS
 
@@ -93,7 +96,7 @@ flowchart LR
 
 ## Features
 
-- **Windows workspace.** Preview tasks, choose a display and model, dictate locally and reuse a previous request as a fresh draft. See [Windows desktop](#windows-desktop).
+- **Windows workspace.** Try Voice Drive, preview tasks, choose a display and model, dictate locally and reuse a previous request as a fresh draft. See [Windows desktop](#windows-desktop).
 - **Native macOS app.** A menu-bar app with push to talk (hold the talk shortcut, ⌃Space by default), an on-screen companion that shows where it is about to act, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
 - **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
 - **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.

@@ -748,7 +748,8 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
     out(f"skyfall {__version__} | mode={mode} | session {tele.session_id}")
 
     try:
-        provider = get_provider(cfg.provider, cfg)
+        navigation = desktop.navigation if desktop else None
+        provider = navigation or get_provider(cfg.provider, cfg)
     except (ValueError, ImportError) as exc:
         from .redact import redact
 
@@ -852,7 +853,7 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
             max_tokens=cfg.max_tokens,
             frames_per_turn=cfg.frames_per_turn,
             app_response_timeout_s=cfg.app_response_timeout_s,
-            coordinate_space=cfg.coordinate_space,
+            coordinate_space="pixels" if navigation else cfg.coordinate_space,
             language=cfg.stt_language,
             dry_run=not live,
             show_events=not args.quiet,
@@ -865,12 +866,19 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
 
         loop = asyncio.get_running_loop()
         on_user_input = watch_user_input(brain, executor, loop)
-        monitor = UserInputMonitor(
-            killswitch,
-            on_user_input=on_user_input if live else None,
-            on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
-        ).start()
-        resources.callback(monitor.stop)
+        if desktop and desktop.voice_monitor is not None:
+            # Voice Drive owns a single Esc monitor across listening and actions.
+            # Two simultaneous hooks would count one physical Esc twice.
+            monitor = desktop.voice_monitor
+            monitor.on_user_input = on_user_input
+            resources.callback(setattr, monitor, "on_user_input", None)
+        else:
+            monitor = UserInputMonitor(
+                killswitch,
+                on_user_input=on_user_input if live else None,
+                on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
+            ).start()
+            resources.callback(monitor.stop)
         brain.user_idle = monitor.idle_for
         if monitor.error:
             out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")

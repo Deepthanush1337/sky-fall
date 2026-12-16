@@ -284,6 +284,42 @@ def test_workspace_navigation_and_run(monkeypatch):
     wait()
     assert widget.editor.toPlainText() == "draft\nhello"
     assert widget.state.text() == "Discarded"
+
+    # Only an explicit Voice Drive grant can run successive spoken tasks.
+    # The existing text draft stays separate, including after cancellation.
+    dialogs = []
+
+    async def voice_drive(session, phase):
+        assert session.live and session.screen == widget_screen
+        assert session.task == "Voice Drive"
+        for phrase in ("scroll down", "zoom in"):
+            phase("Listening")
+            session("voice request: " + phrase)
+            session("result: done")
+        async with asyncio.timeout(3):
+            while not session.stop.stopped:
+                await asyncio.sleep(0.01)
+
+    with monkeypatch.context() as handsfree:
+        widget_screen = widget.display.currentData()
+        handsfree.setattr(window, "drive", voice_drive)
+        handsfree.setattr(window.QMessageBox, "exec", lambda box: dialogs.append(box.informativeText()))
+        widget.drive.click()
+        assert widget.worker is None and len(dialogs) == 1
+        assert "full screen" in dialogs[0] and "10 minutes" in dialogs[0]
+        handsfree.setattr(
+            window.QMessageBox,
+            "clickedButton",
+            lambda box: next(b for b in box.buttons() if box.buttonRole(b) == box.ButtonRole.AcceptRole),
+        )
+        widget.drive.click()
+        assert widget.worker and widget.indicator.isVisible()
+        widget.summon()
+        wait()
+        assert len(dialogs) == 2
+        assert [r[1] for r in widget.records[:2]] == ["zoom in", "scroll down"]
+        assert widget.editor.toPlainText() == "draft\nhello"
+        assert widget.mode.currentIndex() == 0 and widget.session is None
     widget.log.setPlainText("Old plan")
     widget.editor.setPlainText("New task")
     assert widget.state.text() == "Previous activity"
@@ -329,3 +365,51 @@ def test_summon_shortcut_respects_existing_assignments(accepted, expected):
     shortcut.release()
     shortcut.release()
     assert released == ([shortcut.ident] if accepted else [])
+
+
+def test_relaunch_contacts_existing_bar(monkeypatch):
+    """Use a unique local server without sending anything to the user's app."""
+    from uuid import uuid4
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtNetwork import QLocalServer
+    from skyfall.desktop import window
+
+    app = window.QApplication.instance() or window.QApplication([])
+    name = f"skyfall-test-{uuid4().hex}"
+    server = QLocalServer()
+    assert not window.existing_bar(name)
+    assert server.listen(name)
+    try:
+        assert window.existing_bar(name)
+        app.processEvents()
+        assert server.hasPendingConnections() or server.waitForNewConnection(1000)
+        server.nextPendingConnection().close()
+    finally:
+        server.close()
+
+
+def test_native_shortcut_dispatches_once_and_ignores_other_ids(monkeypatch):
+    import ctypes
+    from ctypes.wintypes import MSG
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from skyfall.desktop import window
+
+    app = window.QApplication.instance() or window.QApplication([])
+    calls = []
+    api = SimpleNamespace(RegisterHotKey=lambda *args: True, UnregisterHotKey=lambda *args: None)
+    target = SimpleNamespace(setToolTip=lambda text: None, setText=lambda text: None)
+    bar = SimpleNamespace(hide_bar=target, badge=target, shortcut_hint=target, summon=lambda: calls.append(1))
+    shortcut = window.SummonShortcut(bar, api)
+    msg = MSG()
+    msg.message = 0x0312
+    msg.wParam = shortcut.ident + 1
+    assert shortcut.nativeEventFilter(b"windows_dispatcher_MSG", ctypes.addressof(msg)) == (False, 0)
+    msg.wParam = shortcut.ident
+    assert shortcut.nativeEventFilter(b"windows_dispatcher_MSG", ctypes.addressof(msg)) == (True, 0)
+    app.processEvents()
+    assert calls == [1]
+    shortcut.release()

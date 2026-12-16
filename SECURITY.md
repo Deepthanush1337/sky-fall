@@ -8,9 +8,11 @@ Please report privately to the maintainers (open a private security advisory on 
 
 ## Windows workspace
 
-The Windows offline demo uses a generated frame. Preview and Drive send the task and full frames from the selected display to the endpoint shown before each run. Close private windows first. **The Windows workspace does not mask password fields or exclude applications.** The decision model is local. Dictation downloads its model on request and processes audio locally. The transcript remains an editable draft until you submit it.
+The Windows offline demo uses a generated frame. Preview and Drive send the task and full frames from the selected display to the endpoint shown before each run. Close private windows first. **The Windows workspace does not mask password fields or exclude applications.** The decision model is local. Dictation downloads its model on request and processes audio locally. The regular microphone button keeps the transcript in an editable draft until you submit it.
 
-Drive requires per-run consent. Skyfall rechecks the selected display before and after each frame and stops if its ID or geometry changes. Drive stops when a protected action needs approval. Press Esc twice within a second to stop a run. Windows can withhold key events while an elevated app is in front. Avoid running Skyfall as administrator.
+Manual Drive requires consent for each task. **Voice Drive** instead asks once per session to send recognized requests and full frames to the displayed provider and to act after each pause. Basic scrolling, zoom and tab switching run locally. Audio stays on the device. Any nearby speaker can issue commands while the indicator shows Listening. Skyfall closes the microphone while working. Stop with the floating control or say "stop" while listening. The session expires after 60 seconds of silence or 10 minutes total.
+
+Skyfall rechecks the selected display before and after each frame and stops if its ID or geometry changes. Drive stops when a protected action needs approval. Press Esc twice within a second to stop a run. Windows can withhold key events while an elevated app is in front. Avoid running Skyfall as administrator.
 
 Workspace history is held in memory for the session. Command-line tasks and logs are stored separately.
 
