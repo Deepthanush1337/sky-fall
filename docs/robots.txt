@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://rushmanthnalluri.github.io/sky-fall/sitemap.xml
