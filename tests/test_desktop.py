@@ -198,6 +198,17 @@ def test_workspace_navigation_and_run(monkeypatch):
     widget = window.Workspace()
     widget.show()
     app.processEvents()
+    assert widget.spec() != DEMO and not widget.editor.isReadOnly()
+    assert widget.height() < 170
+    assert widget.geometry().top() >= widget.screen().availableGeometry().top()
+    bounds = widget.screen().availableGeometry()
+    for x in (bounds.left(), bounds.right(), bounds.center().x()):
+        widget.dock(widget.screen(), x)
+        assert bounds.contains(widget.geometry().adjusted(16, 12, -16, -18))
+    widget.chip.click()
+    assert widget.panel.isVisible()
+    widget.provider.setCurrentIndex(0)
+    widget.fold()
     assert widget.spec() == DEMO
     assert widget.editor.isReadOnly() and not widget.mode.isEnabled()
 
@@ -219,7 +230,7 @@ def test_workspace_navigation_and_run(monkeypatch):
     widget.model.setText("custom")
     widget.editor.setPlainText("draft")
     widget.mode.setCurrentIndex(1)
-    assert widget.go.text() == "Review drive"
+    assert widget.go.accessibleName() == "Review drive"
     widget.provider.setCurrentIndex(0)
     widget.provider.setCurrentText("Ollama")
     assert widget.mode.currentIndex() == 0
@@ -228,6 +239,31 @@ def test_workspace_navigation_and_run(monkeypatch):
     monkeypatch.setattr(window.QMessageBox, "exec", lambda box: None)
     widget.submit()
     assert widget.worker is None
+
+    # Accept a simulated Preview and stop it through the floating control.
+    # No capture, model, system hotkey or physical mouse/keyboard input.
+    async def fake_run(session):
+        assert not session.live
+        async with asyncio.timeout(3):
+            while not session.stop.stopped:
+                await asyncio.sleep(0.01)
+        return 1
+
+    with monkeypatch.context() as preview:
+        preview.setattr(
+            window.QMessageBox,
+            "clickedButton",
+            lambda box: next(b for b in box.buttons() if box.buttonRole(b) == box.ButtonRole.AcceptRole),
+        )
+        preview.setattr(Session, "run", fake_run)
+        widget.submit()
+        app.processEvents()
+        assert widget.indicator.isVisible()
+        assert widget.indicator.status.text() == "Previewing"
+        widget.indicator.stop.click()
+        wait()
+        assert widget.state.text() == "Stopped" and not widget.indicator.isVisible()
+        assert widget.mode.currentIndex() == 0
     widget.nav[2].click()
     monkeypatch.setattr(window.local_speech, "problem", lambda spec: None)
     monkeypatch.setattr(window, "find_spec", lambda _: True)
@@ -237,8 +273,17 @@ def test_workspace_navigation_and_run(monkeypatch):
 
     monkeypatch.setattr(window, "dictate", voice)
     widget.record()
+    assert widget.listening.isVisible() and widget.shell.isHidden()
+    widget.listening.stop.click()
+    assert widget.finish.is_set()
+    wait()
+    assert widget.listening.isHidden() and widget.shell.isVisible()
+    assert widget.editor.toPlainText() == "draft\nhello"
+    widget.record()
+    widget.escape()
     wait()
     assert widget.editor.toPlainText() == "draft\nhello"
+    assert widget.state.text() == "Discarded"
     widget.log.setPlainText("Old plan")
     widget.editor.setPlainText("New task")
     assert widget.state.text() == "Previous activity"
@@ -255,4 +300,32 @@ def test_workspace_navigation_and_run(monkeypatch):
     assert widget.display.currentIndex() == -1
     widget.clear()
     assert not widget.records
+    widget.editor.setPlainText("A draft")
+    widget.editor.submitted.emit()
+    assert widget.worker is None  # consent dismissed
+    widget.editor.setPlainText("A draft " * 50)
+    app.processEvents()
+    assert 31 < widget.editor.height() <= 97
     widget.close()
+
+
+@pytest.mark.parametrize("accepted,expected", [(0x4002, "Ctrl+Space"), (0x4003, "Ctrl+Alt+Space"), (None, None)])
+def test_summon_shortcut_respects_existing_assignments(accepted, expected):
+    pytest.importorskip("PySide6")
+    from skyfall.desktop.window import SummonShortcut
+
+    registered, released = [], []
+
+    def register(handle, ident, modifiers, key):
+        registered.append((handle, ident, modifiers, key))
+        return modifiers == accepted
+
+    api = SimpleNamespace(RegisterHotKey=register, UnregisterHotKey=lambda h, k: released.append(k))
+    target = SimpleNamespace(setToolTip=lambda text: None, setText=lambda text: None)
+    shortcut = SummonShortcut(SimpleNamespace(hide_bar=target, badge=target, shortcut_hint=target), api)
+    assert shortcut.name == expected
+    assert registered[0] == (None, shortcut.ident, 0x4002, 0x20)
+    assert len(registered) == (1 if accepted == 0x4002 else 2)
+    shortcut.release()
+    shortcut.release()
+    assert released == ([shortcut.ident] if accepted else [])

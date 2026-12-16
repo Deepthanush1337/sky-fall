@@ -1,0 +1,17 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="water" cx="0.5" cy="0.48" r="0.52">
+      <stop stop-color="#63ecff"/><stop offset="0.5" stop-color="#23c5ff"/>
+      <stop offset=".78" stop-color="#4591ff"/><stop offset="1" stop-color="#d7faff"/>
+    </radialGradient>
+    <linearGradient id="light" x2=".1" y2="1">
+      <stop stop-color="#fff" stop-opacity=".9"/><stop offset=".35" stop-color="white" stop-opacity="0"/>
+      <stop offset=".66" stop-color="#436bff" stop-opacity="0"/><stop offset="1" stop-color="#646eff" stop-opacity=".65"/>
+    </linearGradient>
+    <linearGradient id="cursor" x2=".2" y2="1"><stop stop-color="#10488a"/><stop offset="1" stop-color="#071956"/></linearGradient>
+    <path id="cloud" d="M21 6Q32-4 43 6Q58 6 58 21Q68 32 58 43Q58 58 43 58Q32 68 21 58Q6 58 6 43Q-4 32 6 21Q6 6 21 6Z"/>
+  </defs>
+  <use xlink:href="#cloud" fill="url(#water)"/>
+  <use xlink:href="#cloud" fill="url(#light)" stroke="#fff" stroke-opacity=".74" stroke-width="1.4"/>
+  <path d="M21 25Q19 18 26 20L44 27Q51 31 43 34Q35 34 34 43Q30 50 27 43Z" fill="url(#cursor)"/>
+</svg>

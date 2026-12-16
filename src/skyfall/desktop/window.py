@@ -8,11 +8,12 @@ from datetime import datetime
 from importlib.util import find_spec
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QThread, Signal
-from PySide6.QtGui import QIcon, QPainter, QPainterPath, QPixmap, QShortcut
+from PySide6.QtCore import QAbstractNativeEventFilter, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QSizePolicy,
+    QGraphicsDropShadowEffect,
+    QLayout,
     QApplication,
     QComboBox,
     QFrame,
@@ -28,7 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import __version__
+from .. import cli
 from ..audio import local_speech
 from ..capture.displays import list_displays
 from ..config import load_config, split_spec
@@ -37,17 +38,19 @@ from .session import DEMO, MODELS, VOICE_MODEL, Session, dictate
 
 ASSETS = Path(__file__).parent
 ICONS = {
-    "task": "M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4M9 12h6m-3-3v6",
-    "history": "M3 11a9 9 0 1 1 2.5 7M3 5v6h6m3-4v5l3 2",
+    "down": "M5 9l7 7 7-7",
+    "up": "M5 15l7-7 7 7",
+    "send": "M12 20V4m-7 7 7-7 7 7",
+    "close": "M6 6l12 12M6 18 18 6",
+    "square": "M6 6h12v12H6Z",
     "mic": "M9 5a3 3 0 1 1 6 0v7a3 3 0 1 1-6 0ZM5 11a7 7 0 1 0 14 0M12 18v4m-3 0h6",
-    "play": "M6 4l13 8-13 8Z",
-    "shield": "M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM9 12l2 2 4-5",
     "arrow": "M5 12h14m-6-6 6 6-6 6",
 }
 
 
 def icon(name, color="#31578c"):
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path stroke="{color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none" d="{ICONS[name]}"/></svg>'
+    fill = color if name == "square" else "none"
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path stroke="{color}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="{fill}" d="{ICONS[name]}"/></svg>'
     image = QPixmap(48, 48)
     image.fill(Qt.GlobalColor.transparent)
     painter = QPainter(image)
@@ -68,7 +71,7 @@ def button(text, action, symbol="", style=""):
     item = QPushButton(text)
     item.setObjectName(style)
     if symbol:
-        item.setIcon(icon(symbol, "white" if style == "primary" else "#31578c"))
+        item.setIcon(icon(symbol, "white" if style in ("primary", "round") else "#30333a"))
         item.setIconSize(QSize(19, 19))
     item.setCursor(Qt.CursorShape.PointingHandCursor)
     item.clicked.connect(action)
@@ -87,29 +90,6 @@ def row(parent, *widgets):
     return layout
 
 
-class Horizon(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.setFixedHeight(134)
-        self.art = QSvgRenderer(str(ASSETS / "horizon.svg"))
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 0, 0, 8)
-        layout.setSpacing(4)
-        layout.addStretch()
-        layout.addWidget(label("New task", "heroTitle"))
-        layout.addWidget(label("Start with a preview or let Skyfall act.", "heroText"))
-        layout.addStretch()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        clip = QPainterPath()
-        clip.addRoundedRect(self.rect().toRectF(), 16, 16)
-        painter.setClipPath(clip)
-        self.art.render(painter, self.rect().toRectF())
-        painter.end()
-
-
 class Worker(QThread):
     message = Signal(str)
 
@@ -126,15 +106,134 @@ class Worker(QThread):
             self.error = redact(str(exc)) or type(exc).__name__
 
 
-class Workspace(QWidget):
-    def __init__(self):
-        super().__init__()
+class Prompt(QPlainTextEdit):
+    submitted = Signal()
+
+    def keyPressEvent(self, event):
+        if (
+            event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and not event.modifiers() & Qt.KeyboardModifier.ShiftModifier
+        ):
+            self.submitted.emit()
+        else:
+            super().keyPressEvent(event)
+
+
+def glass(name, parent=None):
+    frame = QFrame(parent)
+    frame.setObjectName(name)
+    shade = QGraphicsDropShadowEffect(frame)
+    shade.setBlurRadius(20)
+    shade.setOffset(0, 4)
+    shade.setColor(QColor(15, 25, 50, 55))
+    frame.setGraphicsEffect(shade)
+    return frame
+
+
+def tool(text, action, symbol, style="bare", size=32):
+    item = button("", action, symbol, style)
+    item.setAccessibleName(text)
+    item.setToolTip(text)
+    item.setFixedSize(size, size)
+    if symbol == "square":
+        item.setIconSize(QSize(15, 15))
+    return item
+
+
+def orb():
+    return QIcon(str(ASSETS / "orb.svg"))
+
+
+class Floating(QWidget):
+    """An anchored surface. Resizing never moves the top of the bar."""
+
+    def setup_surface(self):
         self.setObjectName("root")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle("Skyfall")
-        self.setWindowIcon(QIcon(str(ASSETS / "mark.svg")))
+        self.setWindowIcon(orb())
         self.setStyleSheet((ASSETS / "style.qss").read_text(encoding="utf-8").replace("@assets", ASSETS.as_posix()))
-        self.resize(1000, 720)
-        self.setMinimumSize(740, 480)
+        self.outer = QVBoxLayout(self)
+        self.outer.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+        self.outer.setContentsMargins(16, 12, 16, 18)
+        self.outer.setSpacing(7)
+        self.outer.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        self.drag = None
+
+    def dock(self, screen=None, origin=None):
+        self.outer.activate()
+        area = (screen or self.screen()).availableGeometry()
+        x = area.center().x() if origin is None else origin
+        self.move(max(area.left() - 6, min(x - self.width() // 2, area.right() - self.width() + 6)), area.top() + 2)
+
+    def mousePressEvent(self, event):
+        if not self.isWindow():
+            event.ignore()
+            return
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.drag = event.globalPosition().toPoint() - self.pos()
+
+    def mouseMoveEvent(self, event):
+        if not self.isWindow():
+            event.ignore()
+            return
+        if self.drag is not None:
+            self.move(event.globalPosition().toPoint() - self.drag)
+
+    def mouseReleaseEvent(self, event):
+        if not self.isWindow():
+            event.ignore()
+            return
+        if self.drag is not None:
+            self.drag = None
+            screen = QApplication.screenAt(event.globalPosition().toPoint()) or self.screen()
+            area = screen.availableGeometry()
+            fraction = (event.globalPosition().x() - area.left()) / area.width()
+            self.dock(screen, area.left() if fraction < 0.33 else area.right() if fraction > 0.67 else None)
+
+
+class Indicator(Floating):
+    """Keep Stop reachable without activating the workspace over the target app."""
+
+    def __init__(self, cancel, parent=None):
+        super().__init__(
+            parent,
+            Qt.WindowType.Widget
+            if parent is not None
+            else Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setup_surface()
+        self.outer.setSpacing(0)
+        if parent is not None:
+            self.outer.setContentsMargins(0, 0, 0, 0)
+        self.symbol = QLabel()
+        self.symbol.setPixmap(orb().pixmap(52, 52))
+        self.outer.addWidget(self.symbol, 0, Qt.AlignmentFlag.AlignHCenter)
+        pill = glass("capsule")
+        controls = QHBoxLayout(pill)
+        controls.setContentsMargins(12, 4, 5, 4)
+        self.status = label("Listening", "status")
+        self.status.setWordWrap(False)
+        controls.addWidget(self.status)
+        self.stop = tool("Stop task", cancel, "square", "round", 24)
+        controls.addWidget(self.stop)
+        self.outer.addWidget(pill)
+
+
+class Workspace(Floating):
+    def __init__(self):
+        super().__init__(
+            None, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+        )
+        self.setup_surface()
+        self.indicator = Indicator(self.cancel)
+        self.listening = Indicator(self.record, self)
+        self.outer.addWidget(self.listening, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.listening.hide()
         self.worker = None
         self.closing = False
         self.session = None
@@ -143,64 +242,183 @@ class Workspace(QWidget):
         self.default = "Ollama"
         self.pages = QStackedWidget()
         self.nav = []
-        body = QHBoxLayout(self)
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(0)
-        rail = QFrame()
-        rail.setObjectName("rail")
-        rail.setFixedWidth(195)
-        body.addWidget(rail)
-        body.addWidget(self.pages, 1)
-        menu = QVBoxLayout(rail)
-        menu.setContentsMargins(14, 28, 14, 22)
-        menu.setSpacing(6)
-        mark = QLabel()
-        mark.setPixmap(self.windowIcon().pixmap(36, 36))
-        row(menu, mark, label("Skyfall", "brand"), None)
-        menu.addSpacing(28)
-        for i, (name, symbol) in enumerate([("Workspace", "task"), ("History", "history"), ("Voice setup", "mic")]):
-            nav = button(name, lambda checked=False, i=i: self.show_page(i), symbol, "nav")
-            nav.setCheckable(True)
-            menu.addWidget(nav)
-            self.nav.append(nav)
-        menu.addStretch()
-        shield = QLabel()
-        shield.setPixmap(icon("shield", "#0d7575").pixmap(18, 18))
-        row(menu, shield, label("Session only", "status"), None)
-        menu.addWidget(label("History clears on exit."))
-        menu.addSpacing(10)
-        menu.addWidget(label(f"Skyfall  {__version__}"))
         self.build_task()
+        self.panel = glass("panel")
+        panel = QVBoxLayout(self.panel)
+        panel.setContentsMargins(14, 12, 14, 14)
+        panel.setSpacing(8)
+        for i, name in enumerate(["Controls", "History", "Voice setup"]):
+            nav = button(name, lambda checked=False, i=i: self.show_page(i), style="nav")
+            nav.setCheckable(True)
+            self.nav.append(nav)
+        row(panel, *self.nav, None, tool("Hide controls", self.fold, "up"))
+        panel.addWidget(self.pages)
+        self.build_controls()
         self.build_history()
         self.build_voice()
-        self.show_page(0)
+        self.panel.setFixedWidth(510)
+        self.outer.addWidget(self.panel)
+        self.panel.hide()
         self.provider_changed()
+        self.use_model()
+        self.log.textChanged.connect(self.sync_log)
         QShortcut("Ctrl+Return", self, activated=self.submit)
         QShortcut("Ctrl+M", self, activated=self.record)
-        QShortcut("Escape", self, activated=self.cancel)
+        QShortcut("Ctrl+D", self, activated=self.record)
+        QShortcut("Ctrl+H", self, activated=lambda: self.show_page(1))
+        QShortcut("Escape", self, activated=self.escape)
+        self.dock(QApplication.screenAt(QCursor.pos()))
+        self.editor.setFocus()
 
     def page(self):
         area = QScrollArea()
         area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
         pane = QWidget()
         pane.setObjectName("page")
         area.setWidget(pane)
         self.pages.addWidget(area)
         layout = QVBoxLayout(pane)
-        layout.setContentsMargins(28, 26, 28, 24)
-        layout.setSpacing(12)
+        layout.setContentsMargins(4, 2, 4, 3)
+        layout.setSpacing(8)
         return layout
 
+    def fold(self):
+        self.panel.hide()
+        self.sync_log()
+        self.chip.setChecked(False)
+        self.editor.setFocus()
+
+    def toggle_controls(self):
+        if self.panel.isHidden():
+            self.show_page(0)
+        else:
+            self.fold()
+
     def show_page(self, i):
+        if self.worker:
+            return
         self.pages.setCurrentIndex(i)
         for idx, nav in enumerate(self.nav):
             nav.setChecked(idx == i)
         if i == 2:
             self.voice_status()
+        if i == 0:
+            self.refresh_displays()
+        self.pages.setFixedHeight(min([220, 286, 310][i], max(125, self.screen().availableGeometry().height() - 255)))
+        self.panel.show()
+        self.result_box.hide()
+        self.chip.setChecked(True)
+
+    def escape(self):
+        if self.worker:
+            self.cancel()
+        elif self.panel.isVisible():
+            self.fold()
+        elif self.result_box.isVisible():
+            self.log.clear()
+        else:
+            self.showMinimized()
+
+    def summon(self):
+        if self.worker:
+            if self.operation == "voice":
+                self.record()
+            return
+        if self.isActiveWindow() and not self.isMinimized():
+            self.showMinimized()
+        else:
+            self.showNormal()
+            self.dock(QApplication.screenAt(QCursor.pos()))
+            self.raise_()
+            self.activateWindow()
+            self.editor.setFocus()
+
+    def sync_log(self):
+        self.result_box.setVisible(bool(self.log.toPlainText()) and self.panel.isHidden() and self.listening.isHidden())
 
     def build_task(self):
+        self.shell = shell = glass("shell")
+        shell.setMinimumHeight(58)
+        shell.setFixedWidth(510)
+        bar = QHBoxLayout(shell)
+        bar.setContentsMargins(9, 9, 9, 9)
+        bar.setSpacing(7)
+        self.badge = tool("Skyfall controls", self.toggle_controls, "", size=38)
+        self.badge.setIcon(orb())
+        self.badge.setIconSize(QSize(38, 38))
+        self.editor = Prompt()
+        self.editor.setObjectName("prompt")
+        self.editor.setTabChangesFocus(True)
+        self.editor.setAccessibleName("Task draft")
+        self.editor.setPlaceholderText("Ask Skyfall anything")
+        self.editor.setFixedHeight(31)
+        self.editor.document().setDocumentMargin(4)
+        self.editor.submitted.connect(self.submit)
+        self.editor.textChanged.connect(self.fit_prompt)
+        self.editor.document().documentLayout().documentSizeChanged.connect(self.fit_prompt)
+        self.chip = button("Preview", self.toggle_controls, "down", "chip")
+        self.chip.setCheckable(True)
+        self.chip.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.chip.setIconSize(QSize(14, 14))
+        self.mic = tool("Dictate a draft (Ctrl+D)", self.record, "mic")
+        self.go = tool("Send task (Enter)", self.submit, "send", "round", 34)
+        self.stop = tool("Stop", self.cancel, "square", "round", 34)
+        self.stop.hide()
+        self.hide_bar = tool("Minimize Skyfall", self.showMinimized, "close", size=28)
+        for widget in [self.badge, self.editor, self.chip, self.mic, self.go, self.stop, self.hide_bar]:
+            bar.addWidget(widget, 1 if widget is self.editor else 0)
+        self.outer.addWidget(shell)
+        self.info = glass("capsule")
+        info = QHBoxLayout(self.info)
+        info.setContentsMargins(13, 2, 8, 2)
+        info.setSpacing(6)
+        self.provider_hint = label("", "status")
+        self.provider_hint.setWordWrap(False)
+        self.demo_button = button("Try demo", self.try_demo, style="link")
+        self.custom = button("Use my own task", self.use_model, style="link")
+        info.addWidget(self.provider_hint)
+        info.addWidget(self.demo_button)
+        info.addWidget(self.custom)
+        self.outer.addWidget(self.info, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.result_box = glass("panel")
+        self.result_box.setFixedWidth(510)
+        result = QVBoxLayout(self.result_box)
+        result.setContentsMargins(17, 8, 12, 12)
+        self.state = label("Ready", "status")
+        self.state.setWordWrap(False)
+        row(
+            result,
+            self.state,
+            None,
+            button("Copy", self.copy_result, style="link"),
+            button("History", lambda: self.show_page(1), style="link"),
+            tool("Dismiss activity", lambda: self.log.clear(), "close", size=26),
+        )
+        self.log = QPlainTextEdit()
+        self.log.setObjectName("log")
+        self.log.setReadOnly(True)
+        self.log.setAccessibleName("Current activity")
+        self.log.setMaximumBlockCount(300)
+        self.log.setFixedHeight(94)
+        result.addWidget(self.log)
+        self.outer.addWidget(self.result_box)
+        self.result_box.hide()
+
+    def copy_result(self):
+        QApplication.clipboard().setText(self.log.toPlainText())
+
+    def try_demo(self):
+        if not self.worker:
+            self.provider.setCurrentIndex(0)
+            self.submit()
+
+    def fit_prompt(self):
+        lines = self.editor.document().lineCount()
+        self.editor.setFixedHeight(31 + min(3, max(0, lines - 1)) * 22)
+
+    def build_controls(self):
         pane = self.page()
-        pane.addWidget(Horizon())
         self.provider = QComboBox()
         self.provider.setAccessibleName("Provider")
         self.provider.addItems(MODELS.keys())
@@ -210,60 +428,45 @@ class Workspace(QWidget):
         self.mode = QComboBox()
         self.mode.setAccessibleName("Control mode")
         self.mode.addItems(["Preview", "Drive"])
-        self.mode.setToolTip("Preview posts no input. Drive can move the mouse and type.")
         self.display = QComboBox()
         self.display.setAccessibleName("Screen to share")
-        self.display.setMinimumContentsLength(6)
+        self.display.setMinimumContentsLength(8)
         self.display.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.refresh_displays()
-        pane.addSpacing(2)
-        row(pane, label("Model and mode", "heading"), None, self.mode)
-        controls = row(pane, self.provider, self.model, self.display)
-        controls.setStretch(1, 1)
+        row(pane, label("Model", "heading"), None, self.provider)
+        pane.addWidget(self.model)
+        row(pane, self.mode, self.display, None, button("Done", self.fold, style="primary"))
         self.scope = label("")
         pane.addWidget(self.scope)
-        self.editor = QPlainTextEdit()
-        self.editor.setAccessibleName("Task draft")
-        self.editor.setMinimumHeight(90)
-        self.editor.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
-        self.editor.setMaximumHeight(168)
-        self.editor.setPlaceholderText("Describe what you want to do on this screen…")
-        pane.addWidget(self.editor, 2)
-        self.mic = button("Dictate", self.record, "mic")
-        self.mic.setToolTip("Dictate a local draft (Ctrl+M)")
-        self.custom = button("Use my own task", self.use_model, "arrow")
-        self.go = button("Run demo", self.submit, "play", "primary")
-        self.go.setToolTip("Start (Ctrl+Enter)")
-        self.stop = button("Stop", self.cancel, style="stop")
-        self.stop.hide()
-        row(pane, self.mic, self.custom, None, self.stop, self.go)
-        self.state = label("Ready", "status")
-        row(pane, label("Activity", "heading"), None, self.state)
-        self.log = QPlainTextEdit()
-        self.log.setObjectName("log")
-        self.log.setReadOnly(True)
-        self.log.setAccessibleName("Current activity")
-        self.log.setMaximumBlockCount(300)
-        self.log.setMinimumHeight(86)
-        self.log.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
-        self.log.setPlaceholderText("Your plan and any safety checks will appear here.")
-        pane.addWidget(self.log, 3)
+        self.shortcut_hint = label("Shift+Enter for a new line")
+        self.shortcut_hint.setWordWrap(False)
+        row(
+            pane,
+            self.shortcut_hint,
+            None,
+            button("Quit Skyfall", self.close, style="link"),
+        )
+        pane.addStretch()
+
         self.provider.currentTextChanged.connect(self.provider_changed)
         self.mode.currentIndexChanged.connect(self.mode_changed)
         self._demo = False
         self.models = dict(MODELS)
         try:
-            configured = load_config().provider
+            cfg = load_config()
+            configured = cfg.provider
             for name, spec in MODELS.items():
                 if spec != DEMO and split_spec(spec)[0] == split_spec(configured)[0]:
                     self.models[name] = configured
-                    self.default = name
+                    if cli._vendor_has_key(cfg, configured):
+                        self.default = name
         except ValueError as exc:
             self.log.setPlainText(redact(str(exc)))
         self.previous = ""
         self.editor.textChanged.connect(self.mark_previous)
         self.model.textChanged.connect(self.mark_previous)
         self.display.currentIndexChanged.connect(self.mark_previous)
+        self.display.currentIndexChanged.connect(self.mode_changed)
         self.mode.currentIndexChanged.connect(self.mark_previous)
 
     def mark_previous(self):
@@ -290,6 +493,8 @@ class Workspace(QWidget):
             match = next((i for i in range(self.display.count()) if self.display.itemData(i) == previous), -1)
             self.display.setCurrentIndex(match)
         self.display.blockSignals(False)
+        if hasattr(self, "_demo"):
+            self.mode_changed()
 
     def provider_changed(self):
         if self.previous and not self._demo:
@@ -308,10 +513,9 @@ class Workspace(QWidget):
         self.display.setVisible(not self._demo)
         self.model.setText(split_spec(spec)[1])
         self.editor.setReadOnly(self._demo)
-        self.editor.setPlainText(
-            "Click the center of the sample screen and type “hello from Skyfall”." if self._demo else self.draft
-        )
+        self.editor.setPlainText("Type hello on a sample screen" if self._demo else self.draft)
         self.custom.setVisible(self._demo)
+        self.demo_button.setVisible(not self._demo)
         self.mic.setVisible(not self._demo)
         self.mode_changed()
 
@@ -329,7 +533,15 @@ class Workspace(QWidget):
                 "Preview task",
             )
         self.scope.setText(tip)
-        self.go.setText(action)
+        self.go.setToolTip(action + " (Enter)")
+        self.go.setAccessibleName(action)
+        self.chip.setText("Demo" if self._demo else self.mode.currentText())
+        self.provider_hint.setText(
+            "Offline · Sample screen"
+            if self._demo
+            else f"{self.provider.currentText()}  ·  {self.display.currentText() or 'Select display'}"
+        )
+        self.chip.setToolTip(tip)
 
     def spec(self):
         return (
@@ -338,6 +550,7 @@ class Workspace(QWidget):
 
     def use_model(self):
         self.provider.setCurrentText(self.default)
+        self.fold()
         self.editor.setFocus()
 
     def build_history(self):
@@ -351,6 +564,7 @@ class Workspace(QWidget):
         pane.addWidget(self.history)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
+        self.details.setFixedHeight(116)
         self.details.setAccessibleName("Run details")
         self.details.setPlaceholderText("Run a task to see its activity here.")
         pane.addWidget(self.details)
@@ -377,7 +591,7 @@ class Workspace(QWidget):
         self.mode.setCurrentIndex(0)
         if not self._demo:
             self.editor.setPlainText(task)
-        self.show_page(0)
+        self.fold()
 
     def build_voice(self):
         pane = self.page()
@@ -428,7 +642,7 @@ class Workspace(QWidget):
         if self.worker:
             return
         if local_speech.installed(VOICE_MODEL):
-            self.show_page(0)
+            self.fold()
             self.record()
             return
 
@@ -446,19 +660,32 @@ class Workspace(QWidget):
                 self.finish.set()
                 self.mic.setEnabled(False)
                 self.state.setText("Transcribing…")
+                self.listening.status.setText("Transcribing…")
+                self.listening.stop.setEnabled(False)
             return
         if local_speech.problem(VOICE_MODEL) or find_spec("sounddevice") is None:
             self.show_page(2)
             return
-        self.show_page(0)
+        self.fold()
         if self._demo:
             self.use_model()
         self.state.setText("Listening · up to 60 seconds")
-        self.mic.setText("Finish dictation")
+        self.listening.status.setText("Listening")
+        self.listening.stop.setAccessibleName("Finish dictation")
+        self.listening.stop.setToolTip("Finish dictation")
+        center = self.geometry().center().x()
+        self.listening.stop.setEnabled(True)
+        self.listening.show()
         self.begin("voice", lambda: asyncio.run(dictate(self.finish, self.discard, load_config().stt_language)))
+        self.dock(self.screen(), center)
 
     def submit(self):
-        if self.worker or self.pages.currentIndex() != 0:
+        if self.worker:
+            return
+        self.fold()
+        if not self._demo and not self.editor.toPlainText().strip():
+            self.editor.setFocus()
+            self.show_page(0)
             return
         try:
             session = Session(
@@ -495,7 +722,12 @@ class Workspace(QWidget):
                 box.exec()
                 if box.clickedButton() != allow:
                     return
+                self.indicator.status.setText("Driving" if session.live else "Previewing")
+                self.indicator.stop.setAccessibleName("Stop task")
+                self.indicator.stop.setToolTip("Stop task")
+                self.indicator.dock(self.screen(), self.geometry().center().x())
                 self.showMinimized()
+                self.indicator.show()
             self.session = session
             self.log.clear()
             self.step = 0
@@ -533,17 +765,32 @@ class Workspace(QWidget):
                 if command.startswith(("say ", "done ")):
                     return
                 self.step += 1
+                if self._demo:
+                    command = {
+                        "move 640 360": "Move to the center of the sample screen",
+                        "click 640 360": "Click the sample screen",
+                        'type "hello from Skyfall"': "Type “hello from Skyfall”",
+                    }.get(command, command)
                 line = f"{self.step}.    {command}"
             elif line.startswith("say: ") and self._demo:
                 return
             elif line.startswith("say: "):
                 line = line[5:].strip('"')
-            elif line.startswith("result:") and self._demo:
+            elif line.startswith("result: done ") and self._demo:
                 line = "Preview complete. Nothing was sent to your apps."
+            if self.session and not self.session.demo and line.startswith(f"{self.step}."):
+                self.indicator.status.setText(f"{'Driving' if self.session.live else 'Previewing'} · Step {self.step}")
+                self.indicator.dock(self.indicator.screen(), self.indicator.geometry().center().x())
             self.log.appendPlainText(line.strip())
 
     def begin(self, operation, work):
         self.operation = operation
+        for item in (self.chip, self.badge, self.demo_button, self.hide_bar):
+            item.setEnabled(False)
+        if operation == "voice":
+            self.shell.hide()
+            self.info.hide()
+            self.result_box.hide()
         self.discard, self.finish = threading.Event(), threading.Event()
         self.worker = Worker(work)
         self.worker.message.connect(self.show_message)
@@ -568,6 +815,9 @@ class Workspace(QWidget):
     def cancel(self):
         if self.worker:
             self.discard.set()
+            if self.operation == "voice":
+                self.listening.status.setText("Discarding…")
+                self.listening.stop.setEnabled(False)
             if self.session:
                 self.session.stop.trigger("Stopped by user")
             self.state.setText("Stopping…")
@@ -583,7 +833,17 @@ class Workspace(QWidget):
         self.go.show()
         self.stop.hide()
         self.cancel_install.hide()
-        self.mic.setText("Dictate")
+        for item in (self.chip, self.badge, self.demo_button, self.hide_bar):
+            item.setEnabled(True)
+        self.indicator.hide()
+        self.indicator.stop.setEnabled(True)
+        if self.operation == "voice":
+            center = self.geometry().center().x()
+            self.listening.hide()
+            self.shell.show()
+            self.info.show()
+            self.sync_log()
+            self.dock(self.screen(), center)
         if self.operation == "install":
             self.voice_log.setText(worker.error or "Download verified.")
             self.state.setText("Ready")
@@ -642,12 +902,62 @@ class Workspace(QWidget):
             self.cancel()
             event.ignore()
         else:
+            self.indicator.close()
             event.accept()
+
+
+class SummonShortcut(QAbstractNativeEventFilter):
+    """Register only a shortcut. The OS retains any existing assignment."""
+
+    ident = 0x5346
+
+    def __init__(self, window, api=None):
+        super().__init__()
+        if api is None:
+            import ctypes
+
+            api = ctypes.windll.user32
+        self.api = api
+        self.window = window
+        self.name = None
+        for modifiers, name in [(0x4002, "Ctrl+Space"), (0x4003, "Ctrl+Alt+Space")]:
+            if self.api.RegisterHotKey(None, self.ident, modifiers, 0x20):
+                self.name = name
+                break
+        hint = (
+            f"Show or hide Skyfall with {self.name}"
+            if self.name
+            else "Global shortcuts in use. Use the taskbar to restore Skyfall."
+        )
+        self.window.shortcut_hint.setText(f"{self.name} to open Skyfall" if self.name else "Restore from the taskbar")
+        self.window.hide_bar.setToolTip(hint)
+        self.window.badge.setToolTip("Skyfall controls · " + hint)
+
+    def nativeEventFilter(self, event_type, message):
+        if self.name and bytes(event_type) in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+            from ctypes.wintypes import MSG
+
+            msg = MSG.from_address(int(message))
+            if msg.message == 0x0312 and msg.wParam == self.ident:
+                QTimer.singleShot(0, self.window.summon)
+                return True, 0
+        return False, 0
+
+    def release(self):
+        if self.name:
+            self.api.UnregisterHotKey(None, self.ident)
+            self.name = None
 
 
 def main():
     app = QApplication([])
     app.setStyle("Fusion")
     window = Workspace()
-    window.show()
-    return app.exec()
+    shortcut = SummonShortcut(window)
+    app.installNativeEventFilter(shortcut)
+    try:
+        window.show()
+        return app.exec()
+    finally:
+        app.removeNativeEventFilter(shortcut)
+        shortcut.release()

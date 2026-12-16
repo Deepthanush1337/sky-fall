@@ -44,7 +44,7 @@ h3 { margin:22px 0 6px }
 .workspace,.setup { padding-block:clamp(52px,7.5vw,110px); grid-template-columns:2fr 3fr }
 .workspace p,.install p { color:var(--muted); font-size:16px }
 h2+p { margin-top:20px }
-.workspace img { border-radius:13px; box-shadow:0 12px 65px #142c6421 }
+.workspace img { filter:drop-shadow(0 12px 35px #142c641a) }
 .workspace a,.install a { color:var(--accent); font-weight:700 }
 .install { background:var(--surface); border-top:1px solid var(--line) }
 .setup { align-items:start }

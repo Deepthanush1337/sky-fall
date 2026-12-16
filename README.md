@@ -17,7 +17,7 @@
 
 Skyfall turns spoken or typed requests into desktop actions. Try a sample without sharing your screen, preview a task with a vision model, or authorize mouse and keyboard control. Start with [Windows](#windows-desktop), [macOS](#macos) or the [Linux preview](clients/README.md#linux-client).
 
-<p align="center"><img src="docs/assets/workspace.png" width="840" alt="Skyfall on Windows with the offline demo and its three planned actions."></p>
+<p align="center"><img src="docs/assets/command-bar.png" width="542" alt="Skyfall’s floating bar on Windows."> <img src="docs/assets/listening.png" width="130" alt="The listening control with a stop button."></p>
 
 ## Install
 
@@ -37,10 +37,12 @@ py -3.12 -m venv .venv
 
 Next time, double-click **Skyfall.cmd**. For a smaller text-only installation, use `.[desktop]` in the pip command.
 
-1. Choose **Run demo** for an offline example with a synthetic display. The demo uses neither the microphone nor your desktop.
-2. Choose **Use my own task** and select a provider, vision model ID and display. Run Ollama or LM Studio with a loaded model, or set the cloud provider's API key in your environment before starting Skyfall. The app shows the destination before sharing.
-3. Type a task, or open **Voice setup** to download the verified Whisper Small files (about 250 MB). Press **Ctrl+M** to start or finish local dictation, or **Esc** to discard it. The transcript goes into an editable draft. Dictation never types into another app.
-4. **Preview** shares the request and selected display with the model. It posts no input. **Drive** requires a separate confirmation and plans again on the current screen. Its actions can differ from the preview. Press **Esc twice** to stop. Hooks may miss input in elevated apps. If a protected action needs approval, Skyfall stops so you can finish it yourself.
+The floating bar opens at the top of the screen. Drag the bar to a corner or back to the center. **Ctrl+Space** shows or minimizes it. If that shortcut is taken, Skyfall tries **Ctrl+Alt+Space**. Hover over the blue orb to see the assignment. Click the orb or the mode name to open controls, history and voice setup.
+
+1. Choose **Try demo** for an offline example with a synthetic display. The demo uses neither the microphone nor your desktop.
+2. Choose **Use my own task**, open **Preview** and select a provider, vision model ID and display. Run Ollama or LM Studio with a loaded model, or set the cloud provider's API key in your environment before starting Skyfall. The app shows the destination before sharing.
+3. Type a task, or open **Voice setup** to download the verified Whisper Small files (about 250 MB). Press **Ctrl+D** or **Ctrl+M** to start or finish local dictation, or **Esc** to discard it. The transcript goes into an editable draft. Dictation never types into another app.
+4. Press **Enter** to review sharing or **Shift+Enter** for a new line. **Preview** shares the request and selected display with the model. It posts no input. **Drive** requires a separate confirmation and plans again on the current screen. Its actions can differ from the preview. Press **Esc twice** to stop. Hooks may miss input in elevated apps. If a protected action needs approval, Skyfall stops so you can finish it yourself.
 
 **Screen scope matters.** Both modes share the entire selected display, including other apps and sensitive fields. Close private windows first. The desktop app keeps its last 20 runs in memory and clears them on exit. The separate CLI writes local task and timing logs. The [Rust client](clients/windows/README.md) supports single-app capture and has its own build process.
 
@@ -54,6 +56,8 @@ cd sky-fall
 make app
 open app/build/Skyfall.app
 ```
+
+Click the menu bar icon to toggle the floating Skyfall bar. Click the blue orb for controls and history. Press **⌘D** in the bar to start or finish speaking. The Mac app sends speech to the configured voice workflow. Hold the talk shortcut for push-to-talk from another app.
 
 The app starts its own brain. Onboarding asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: Skyfall plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
 
@@ -182,7 +186,7 @@ Live mode keeps one realtime multimodal model connected: it hears you continuous
 - **Privacy.** Live streams your voice and the whole screen to the Live model while it is on. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
 - **Providers.** `live_provider` in `skyfall.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
 
-Turn it on with **Live** in the app's popover, or headless with `app/build/skyfall-client connect --target-app FixtureApp --mode background --live`. `skyfall bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
+Turn it on with **Live** under the blue orb, or headless with `app/build/skyfall-client connect --target-app FixtureApp --mode background --live`. `skyfall bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
 
 Live mode is a preview. Results with real models are still being measured, and the OpenAI Realtime backend has not been run against the live API yet.
 
@@ -208,7 +212,7 @@ make app-debug                       # same with a faster debug build
 
 Every ad-hoc build has a new signature, and macOS ties Screen Recording, Accessibility, Input Monitoring and Microphone to it, so after a rebuild those permissions quietly stop working (System Settings still shows them on, for the old build). If you rebuild often, use `make app-stable`: it creates a self-signed signing identity in its own keychain on the first run (`app/scripts/local-identity.sh`) and signs every later build with it, so the permissions you grant once are kept. The identity stays on your Mac and is not a Developer ID. Switching an existing install from ad-hoc to `make app-stable` needs one last round of granting.
 
-When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, as its environment: never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the popover says what to run. The brain's log is `~/Library/Logs/Skyfall/brain.log`.
+When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, as its environment: never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the command bar shows the problem. The brain's log is `~/Library/Logs/Skyfall/brain.log`.
 
 To run the brain yourself (another port, a remote machine, your own keys from the environment), start it first and the app uses it as is, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `skyfall serve`:
 
@@ -216,7 +220,7 @@ To run the brain yourself (another port, a remote machine, your own keys from th
 skyfall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
-**Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the popover. The shortcut is shown on the last onboarding screen, under the popover's ask field and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
+**Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the floating bar. The shortcut is shown on the last onboarding screen, under the bar’s mode controls and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
 
 If short push-to-talk clips are transcribed in the wrong language, add an ISO 639-1 language code (such as `fr` for French or `zh` for Chinese) at the top level of the brain's `~/.config/skyfall/config.toml`:
 
@@ -239,7 +243,7 @@ The on-device Canary model uses this setting for English (`en`), French (`fr`), 
 
 If screen capture cannot start, the overlay says why. Check Screen Recording for Skyfall under System Settings > Privacy & Security; after granting it, quit and reopen Skyfall, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.
 
-**Four modes.** Pick one in the popover.
+**Four modes.** Open the blue orb and pick one.
 
 | Mode | What it does | Your pointer | When you touch the mouse or keyboard |
 |---|---|---|---|
