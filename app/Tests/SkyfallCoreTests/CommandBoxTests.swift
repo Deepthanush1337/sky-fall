@@ -180,3 +180,15 @@ private func floating(_ size: CGSize, on visible: CGRect) -> CGRect {
     #expect(!ShortcutRules.allowed(Shortcut(keyCode: 53, modifiers: [.control]), others: []))  // Esc
     #expect(!ShortcutRules.allowed(Shortcut("cmd+space")!, others: []))  // Spotlight
 }
+
+@Test func barKeepsItsTopEdgeOnResize() {
+    let bounds = CGRect(x: -1440, y: 32, width: 1440, height: 830)
+    let composer = CGRect(x: -975, y: 792, width: 510, height: 58)
+    let listen = CommandBox.resizedBar(composer, size: CGSize(width: 110, height: 72), visibleFrame: bounds)
+    #expect(listen.midX == composer.midX)
+    #expect(listen.maxY == composer.maxY)
+    let corner = CGRect(x: -110, y: 750, width: 110, height: 72)
+    let expanded = CommandBox.resizedBar(corner, size: composer.size, visibleFrame: bounds)
+    #expect(expanded.maxX == 0)
+    #expect(CommandBox.fits(expanded, in: bounds))
+}

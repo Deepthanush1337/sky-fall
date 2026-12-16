@@ -18,15 +18,18 @@ import SwiftUI
 //                                     every onboarding screen to PNG (ImageRenderer, light
 //                                     and dark); needs no visible screen
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+final class CommandPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState.shared
     var statusItem: NSStatusItem?
-    let popover = NSPopover()
     var windows: [String: NSWindow] = [:]
     var hotkey: Hotkey?
     var stopHotkey: Hotkey?
     var openHotkey: Hotkey?
-    /// The command box as a floating window, when the menu-bar icon cannot hold the popover.
+    /// A single shortcut and menu surface on the active display.
     var commandPanel: NSPanel?
     private var indicatorObserver: AnyCancellable?
     /// Built-in updates (design: src/skyfall/update.py): nothing is asked until the user clicks
@@ -66,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let u = UpdateController(state: state)
         u.changed = { [weak self] in self?.refreshUpdateItem() }
         state.openUpdate = { [weak self, weak u] in
-            self?.popover.performClose(nil)
+            self?.commandPanel?.close()
             u?.menuAction()
         }
         updates = u
@@ -80,8 +83,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.setAccessibilityLabel("Skyfall")
         statusItem = item
 
-        popover.behavior = .transient
-        popover.delegate = self
 
         state.overlay.model.visible = state.showBuddy
         state.overlay.model.followPointer = state.followCursor
@@ -103,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Look for a signed-in Codex CLI up front, so a user on the Demo model
         // or without a key is offered the ChatGPT plan without opening Settings.
         if state.modelOffer != nil { state.checkChatGPTPlan() }
-        if !state.onboarded { show("onboarding") } else { state.connect() }
+        if !state.onboarded { show("onboarding") } else { state.connect(); openCommandBox() }
     }
 
     /// Settings > General > Run onboarding again: a fresh flow from the welcome.
@@ -122,69 +123,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return false
     }
 
-    /// The command box: the popover under the menu-bar icon when the icon is
-    /// on screen and clear of the notch, else a floating window (CommandBox).
     func openCommandBox() {
-        NSApp.activate(ignoringOtherApps: true)
-        showCommandBox()
+        showCommandPanel()
     }
 
-    /// The menu-bar click and the open shortcut both come here. The popover
-    /// is sized for the screen of the icon before it is shown, and checked
-    /// once shown: if any of it is outside that screen's visible frame
-    /// (under the menu bar, behind the notch, past an edge), the floating
-    /// window opens on that screen instead (public #1007, #854).
-    func showCommandBox() {
-        guard !popover.isShown else { return }
-        if let p = commandPanel, p.isVisible {  // already open, maybe because the popover did not fit
-            p.makeKeyAndOrderFront(nil)
-            return
+    func toggleCommandBox() {
+        if let panel = commandPanel, panel.isVisible {
+            panel.close()
+        } else {
+            openCommandBox()
         }
-        guard commandBoxPresentation == .popover, let b = statusItem?.button, let screen = b.window?.screen else {
-            showCommandPanel()
-            return
-        }
-        commandPanel?.close()
-        popover.contentViewController = commandView(on: screen).makeController()
-        popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY)
-    }
-
-    func commandView(on screen: NSScreen) -> PopoverView {
-        PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
-                    openHistory: { [weak self] in self?.show("history") },
-                    maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame))
-    }
-
-    /// Watches the shown popover's window; AppKit can move or grow it after
-    /// it opens (the opening animation, content that grows).
-    private var popoverWatch: [NSObjectProtocol] = []
-
-    func popoverDidShow(_ notification: Notification) {
-        guard let w = popover.contentViewController?.view.window else { return }
-        let check: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.keepPopoverOnScreen() }
-        }
-        popoverWatch = [NSWindow.didResizeNotification, NSWindow.didMoveNotification].map {
-            NotificationCenter.default.addObserver(forName: $0, object: w, queue: .main, using: check)
-        }
-        keepPopoverOnScreen()
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        popoverWatch.forEach(NotificationCenter.default.removeObserver)
-        popoverWatch = []
-    }
-
-    /// The popover's content (the box under its arrow) must lie inside the
-    /// visible frame of its screen; otherwise it gives way to the floating
-    /// window there, which is always placed inside it.
-    func keepPopoverOnScreen() {
-        guard popover.isShown, let v = popover.contentViewController?.view, let w = v.window,
-              let screen = w.screen ?? statusItem?.button?.window?.screen else { return }
-        let content = w.convertToScreen(v.convert(v.bounds, to: nil))
-        if CommandBox.fits(content, in: screen.visibleFrame) { return }
-        popover.performClose(nil)
-        showCommandPanel(on: screen)
     }
 
     /// macOS acts on this shortcut itself: an input-source shortcut
@@ -193,75 +141,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         SystemShortcuts.holds(s, symbolicHotKeys: AppState.symbolicHotKeys, keyboardSources: AppState.keyboardSources)
     }
 
-    var commandBoxPresentation: CommandBox.Presentation {
-        guard let b = statusItem?.button, let w = b.window else { return .floating }
-        let frame = w.convertToScreen(b.convert(b.bounds, to: nil))
-        let screen = w.screen
-        let notch = screen.flatMap { CommandBox.notch(leftArea: $0.auxiliaryTopLeftArea, rightArea: $0.auxiliaryTopRightArea) }
-        return CommandBox.presentation(button: frame, visible: w.occlusionState.contains(.visible),
-                                       screen: screen?.frame, notch: notch)
-    }
-
-    /// Keeps the floating window inside its screen's visible frame as its
-    /// content grows (an NSWindow grows up from its bottom edge); removed
-    /// when the window closes.
-    private var panelWatch: [NSObjectProtocol] = []
-
-    /// The floating command box, on `screen` or else the screen the pointer
-    /// is on, sized for it and placed inside its visible frame. Skyfall is
-    /// made the active app first, so typing and Esc go to the box even when
-    /// it opens from a menu-bar click (or the popover fallback) while
-    /// another app is in front.
-    func showCommandPanel(on screen: NSScreen? = nil) {
-        NSApp.activate(ignoringOtherApps: true)
-        popover.performClose(nil)
-        if let p = commandPanel, p.isVisible, screen == nil || p.screen == screen {
-            p.makeKeyAndOrderFront(nil)
+    /// Use the display under the pointer. Keep the top edge and horizontal
+    /// center fixed as the composer becomes a small listening indicator.
+    func showCommandPanel(activate: Bool = true) {
+        if activate { NSApp.activate(ignoringOtherApps: true) }
+        if let p = commandPanel, p.isVisible {
+            if activate { p.makeKeyAndOrderFront(nil) }
             return
         }
-        commandPanel?.close()
         let screens = NSScreen.screens
         let pointer = CommandBox.visibleFrame(at: NSEvent.mouseLocation, screens: screens.map { ($0.frame, $0.visibleFrame) })
-        guard let screen = screen ?? screens.first(where: { $0.visibleFrame == pointer }) ?? NSScreen.main else { return }
-        let host = NSHostingController(rootView: commandView(on: screen).background(P.surface))
-        host.sizingOptions = [.preferredContentSize]
-        host.view.setFrameSize(host.preferredContentSize)  // placed from its real size, as the popover
-        let p = NSPanel(contentViewController: host)
-        p.styleMask = [.titled, .closable, .fullSizeContentView]
+        guard let screen = screens.first(where: { $0.visibleFrame == pointer }) ?? NSScreen.main else { return }
+        let p = CommandPanel(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
         p.title = "Skyfall"
-        p.titleVisibility = .hidden
-        p.titlebarAppearsTransparent = true
         p.level = .floating
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.isMovableByWindowBackground = true
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        p.setAccessibilityLabel("Skyfall command box")
-        p.setFrameOrigin(CommandBox.floatingOrigin(size: p.frame.size, visibleFrame: screen.visibleFrame))
-        stopPanelWatch()
-        let center = NotificationCenter.default
-        panelWatch = [
-            center.addObserver(forName: NSWindow.didResizeNotification, object: p, queue: .main) { [weak p] _ in
-                MainActor.assumeIsolated {
-                    guard let p else { return }
-                    let inside = CommandBox.clamped(p.frame, to: (p.screen ?? screen).visibleFrame)
-                    if inside != p.frame { p.setFrame(inside, display: true) }
-                }
-            },
-            center.addObserver(forName: NSWindow.willCloseNotification, object: p, queue: .main) { [weak self] note in
-                MainActor.assumeIsolated {
-                    // Only this window's close: a replaced window's close must not drop the new one's watch.
-                    guard let self, (note.object as? NSWindow) === self.commandPanel else { return }
-                    self.stopPanelWatch()
-                }
-            },
-        ]
+        p.setAccessibilityLabel("Skyfall command bar")
+        let bar = PopoverView(state: state, openSettings: { [weak self] in self?.show("settings") },
+                              openHistory: { [weak self] in self?.show("history") },
+                              maximumHeight: CommandBox.maxHeight(visibleFrame: screen.visibleFrame),
+                              dismissBar: { [weak p] in p?.close() },
+                              barWidth: min(510, screen.visibleFrame.width - 20))
+        let host = NSHostingView(rootView: bar.onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak p] size in
+            DispatchQueue.main.async {
+                guard let p, p.isVisible, size.width > 0, size.height > 0 else { return }
+                let visible = (p.screen ?? screen).visibleFrame
+                let next = CommandBox.resizedBar(p.frame, size: size, visibleFrame: visible)
+                if p.frame != next { p.setFrame(next, display: true); p.invalidateShadow() }
+            }
+        })
+        let size = host.fittingSize
+        host.sizingOptions = []
+        let origin = CommandBox.floatingOrigin(size: size, visibleFrame: screen.visibleFrame)
+        p.setFrame(NSRect(origin: origin, size: size), display: false)
+        p.contentView = host
         commandPanel = p
-        p.makeKeyAndOrderFront(nil)
-    }
-
-    func stopPanelWatch() {
-        panelWatch.forEach(NotificationCenter.default.removeObserver)
-        panelWatch = []
+        if activate { p.makeKeyAndOrderFront(nil) } else { p.orderFrontRegardless() }
     }
 
     /// Talk (hold), open the command box, and the optional extra stop
@@ -274,7 +195,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let talk = state.companion.talk
         refreshIndicator()  // the tooltip names the chosen talk shortcut
         let h = Hotkey(id: 1, keyCode: UInt32(talk.keyCode), modifiers: talk.carbonModifiers,
-                       down: { [weak self] in self?.state.startListening() },
+                       down: { [weak self] in
+                           self?.state.startListening()
+                           if self?.state.listening == true { self?.showCommandPanel(activate: false) }
+                       },
                        up: { [weak self] in self?.state.stopListening() })
         if h.registered { hotkey = h } else { taken.append(talk.display) }
         if let stop = state.companion.stop {
@@ -289,7 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                                                          systemHeld: c.open.map(systemHolds) ?? false)
         if let open = c.open, openProblem == nil {
             let o = Hotkey(id: 3, keyCode: UInt32(open.keyCode), modifiers: open.carbonModifiers,
-                           down: { [weak self] in self?.openCommandBox() }, up: {})
+                           down: { [weak self] in self?.toggleCommandBox() }, up: {})
             if o.registered {
                 openHotkey = o
             } else {
@@ -336,17 +260,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc func togglePopover() {
         guard let b = statusItem?.button else { return }
         if let e = NSApp.currentEvent, e.type == .rightMouseUp || e.modifierFlags.contains(.control) {
-            popover.performClose(nil)
+            commandPanel?.close()
             statusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: b.bounds.height + 4), in: b)
             return
         }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else if let p = commandPanel, p.isVisible {
-            p.close()
-        } else {
-            showCommandBox()
-        }
+        toggleCommandBox()
     }
 
     /// Right-click (or Control-click) on the menu-bar icon.
@@ -383,7 +301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     func show(_ name: String) {
-        popover.performClose(nil)
+        commandPanel?.close()
         if let w = windows[name] {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -392,6 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let w = AppWindows.make(name, state: state) { [weak self] in
             self?.windows[name]?.close()
             if name != "disclosure" { self?.state.connect() }  // accepting connects by itself
+            self?.openCommandBox()
         }
         w.isReleasedWhenClosed = false
         w.center()

@@ -82,6 +82,12 @@ public enum CommandBox {
     /// Window origin (bottom-left) of the floating command box: centred,
     /// `gap` under the top of the visible frame (the menu bar), and always
     /// fully inside it.
+    public static func resizedBar(_ frame: CGRect, size: CGSize, visibleFrame: CGRect) -> CGRect {
+        let next = CGRect(x: (frame.midX - size.width / 2).rounded(), y: frame.maxY - size.height,
+                          width: size.width, height: size.height)
+        return clamped(next, to: visibleFrame)
+    }
+
     public static func floatingOrigin(size: CGSize, visibleFrame v: CGRect, gap: CGFloat = 12) -> CGPoint {
         let want = CGRect(x: (v.midX - size.width / 2).rounded(), y: (v.maxY - size.height - gap).rounded(),
                           width: size.width, height: size.height)

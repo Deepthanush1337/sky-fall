@@ -2,7 +2,7 @@ import SkyfallClient
 import SkyfallCore
 import SwiftUI
 
-/// Menu-bar popover: ask, pick a mode, watch the steps. Width 360.
+/// Floating command bar shared by the shortcut, menu and screenshot renderer.
 struct PopoverView: View {
     @ObservedObject var state: AppState
     var openSettings: () -> Void = {}
@@ -13,71 +13,180 @@ struct PopoverView: View {
     @ViewState private var activityHeight: CGFloat = 0
     @FocusState var askFocused: Bool
 
-    /// The controller for the popover or the floating window. AppKit places
-    /// the popover from the view's size when the controller is attached, so
-    /// the measured size is set first: a size that changed after placing
-    /// pushed the box past the screen edge or under the menu bar (#854, #1007).
-    func makeController() -> NSHostingController<PopoverView> {
-        let host = NSHostingController(rootView: self)
-        host.sizingOptions = [.preferredContentSize]
-        host.view.setFrameSize(host.preferredContentSize)
-        return host
+    var dismissBar: () -> Void = {}
+    var barWidth: CGFloat = 510
+    @ViewState private var expanded = false
+    @ViewState private var compact = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var active: Bool { state.current != nil || state.live }
+    private var canAsk: Bool { !state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private func submit() {
+        guard canAsk, !state.listening else { return }
+        let request = state.draft
+        expanded = false
+        compact = true
+        askFocused = false
+        NSApp.deactivate()
+        state.ask(request)
+    }
+
+    private func voice() {
+        if state.live { state.setLive(false) }
+        else if state.listening { state.stopListening() }
+        else { state.startListening() }
+    }
+
+    private func stop() {
+        if state.live { state.setLive(false) }
+        state.stop()
+        compact = false
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
-            if let note = state.brainNote, state.status != .connected {
-                brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
-            }
-            if state.status == .connected {
-                sending.padding(.horizontal, 14).padding(.bottom, 10)
-            }
-            if let offer = state.modelOffer {
-                modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)
-            }
-            askField.padding(.horizontal, 14)
-            talkHint.padding(.horizontal, 14).padding(.top, 6)
-            if let note = state.talkMovedNote ?? state.shortcutNote {
-                shortcutNotice(note, dismissable: state.talkMovedNote != nil).padding(.horizontal, 14).padding(.top, 6)
-            }
-            if let note = state.updateNote {
-                updateNotice(note).padding(.horizontal, 14).padding(.top, 6)
-            }
-            mode.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 12)
-            if maximumHeight != nil {
-                // Its natural height until the screen runs out; then only the
-                // answer, the steps and Recent scroll, and the controls stay.
-                ScrollView {
-                    activity.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { activityHeight = $0 }
-                }
-                .frame(idealHeight: activityHeight, maxHeight: activityHeight)
-                .scrollBounceBehavior(.basedOnSize)
+        VStack(spacing: 6) {
+            if state.listening || (compact && active) {
+                VStack(spacing: -2) {
+                    badge
+                    HStack(spacing: 7) {
+                        Button {
+                            if state.listening { voice() } else { compact = false; askFocused = true }
+                        } label: {
+                            Text(state.listening ? "Listening" : state.current?.steps.last?.text ?? statusText.0)
+                                .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                        }.buttonStyle(.plain)
+                        Button {
+                            if state.listening { voice() } else { stop() }
+                        } label: {
+                            Image(systemName: "stop.fill").font(.system(size: 9))
+                                .frame(width: 21, height: 21).foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                                .background(Color.primary, in: Circle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel(state.listening ? "Finish speaking" : "Stop task")
+                    }
+                    .padding(.leading, 13).padding(.trailing, 6).frame(height: 32)
+                    .background(glass)
+                }.frame(maxWidth: min(300, barWidth)).fixedSize(horizontal: true, vertical: false)
             } else {
-                activity
+                HStack(spacing: 8) {
+                    badge
+                    TextField("Ask Skyfall anything", text: $state.draft)
+                        .textFieldStyle(.plain).font(.system(size: 16))
+                        .focused($askFocused).onSubmit { submit() }
+                        .accessibilityLabel("Task")
+                    Button { expanded.toggle() } label: {
+                        HStack(spacing: 5) {
+                            Text(state.mode == .dryRun ? "Preview" : state.mode.title)
+                                .font(.system(size: 12, weight: .medium))
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 9))
+                        }
+                        .padding(.horizontal, 10).frame(height: 30)
+                        .background(.primary.opacity(0.055), in: Capsule())
+                    }
+                    .buttonStyle(.plain).help("Mode, model and history")
+                    mic
+                    if active && !canAsk { stopButton }
+                    else {
+                        Button(action: submit) {
+                            Image(systemName: "arrow.up").font(.system(size: 16, weight: .semibold))
+                                .frame(width: 34, height: 34).foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                                .background(Color.primary, in: Circle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Send task").disabled(!canAsk)
+                    }
+                    Button(action: dismissBar) {
+                        Image(systemName: "xmark").font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary).frame(width: 24, height: 30)
+                    }.buttonStyle(.plain).help("Hide Skyfall").accessibilityLabel("Hide Skyfall")
+                }
+                .padding(.horizontal, 10).frame(width: barWidth, height: 58)
+                .background(glass)
+                .onAppear { askFocused = true }
+                if active || state.status == .connected || state.brainNote != nil {
+                    HStack(spacing: 7) {
+                        Circle().fill(statusText.1).frame(width: 7, height: 7)
+                        Text(state.status == .connected ? state.sendingText : state.brainNote ?? statusText.0)
+                            .lineLimit(2).font(.system(size: 12, weight: .medium))
+                        if active {
+                            Button("Stop", action: stop).buttonStyle(.plain).foregroundStyle(P.cutaway)
+                        } else if state.status != .connected {
+                            Button("Retry") { state.connect() }.buttonStyle(LinkButton())
+                        }
+                    }
+                    .padding(.horizontal, 13).padding(.vertical, 6).background(glass)
+                    .frame(maxWidth: barWidth)
+                }
+                if expanded || state.answer != nil || state.current != nil {
+                    ScrollView {
+                        VStack(spacing: 12) {
+                            if expanded {
+                                header
+                                if let offer = state.modelOffer { modelOffer(offer) }
+                                mode
+                                talkHint
+                                if let note = state.talkMovedNote ?? state.shortcutNote {
+                                    shortcutNotice(note, dismissable: state.talkMovedNote != nil)
+                                }
+                                if let note = state.updateNote { updateNotice(note) }
+                            }
+                            if let a = state.answer { answerCard(a) }
+                            if let t = state.current { now(t) }
+                            if expanded { recent; footer }
+                        }
+                        .padding(16)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { activityHeight = $0 }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(width: barWidth, height: min(activityHeight > 0 ? activityHeight : 180,
+                                                       max(80, (maximumHeight ?? 650) - 116)))
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+                }
             }
-            Divider().overlay(P.hairline)
-            footer.padding(.horizontal, 14).padding(.vertical, 9)
         }
-        .frame(width: 360)
-        .frame(maxHeight: maximumHeight)
+        .foregroundStyle(.primary)
         .fixedSize(horizontal: false, vertical: true)
-        .background(P.surface.opacity(Theme.Accessibility.reduceTransparency ? 1 : 0))
+        .onChange(of: state.listening) { _, listening in if listening { compact = true } }
+        .onChange(of: active) { _, running in if !running { compact = false } }
+        .onExitCommand { if expanded { expanded = false } else if !state.listening { dismissBar() } }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: expanded)
     }
 
-    private var activity: some View {
-        VStack(spacing: 0) {
-            if let a = state.answer {
-                Divider().overlay(P.hairline)
-                answerCard(a).padding(14)
-            }
-            if let t = state.current {
-                Divider().overlay(P.hairline)
-                now(t).padding(14)
-            }
-            Divider().overlay(P.hairline)
-            recent.padding(14)
+    private var glass: some View {
+        Capsule().fill(.regularMaterial)
+            .overlay(Capsule().strokeBorder(.white.opacity(0.46), lineWidth: 1))
+    }
+
+    private var badge: some View {
+        Button {
+            if state.listening { voice() }
+            else if compact { compact = false }
+            else { expanded.toggle() }
+        } label: {
+            SkyfallOrb().frame(width: state.listening || (compact && active) ? 52 : 38,
+                                height: state.listening || (compact && active) ? 52 : 38)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(state.listening ? "Finish speaking" : "Skyfall controls")
+    }
+
+    private var mic: some View {
+        Button(action: voice) {
+            Image(systemName: state.listening || state.live ? "waveform" : "mic")
+                .font(.system(size: 18, weight: .medium)).frame(width: 32, height: 34)
+                .foregroundStyle(state.listening || state.live ? P.canopy : P.ink)
+        }
+        .buttonStyle(.plain).keyboardShortcut("d", modifiers: .command)
+        .accessibilityLabel(state.listening || state.live ? "Stop listening" : "Talk")
+        .help("Switch voice and typing (⌘D)")
+    }
+
+    private var stopButton: some View {
+        Button(action: stop) {
+            Image(systemName: "stop.fill").frame(width: 32, height: 32)
+                .foregroundStyle(.white).background(P.cutaway, in: Circle())
+        }
+        .buttonStyle(.plain).accessibilityLabel("Stop task")
     }
 
     var statusText: (String, Color) {
@@ -89,23 +198,6 @@ struct PopoverView: View {
             let s = state.menuBarActivity.displayLabel
             return s == .idle ? ("Ready", P.landed) : (s.word, s.dot)
         }
-    }
-
-    /// Why the brain is not there, in plain words, with a retry.
-    func brainProblem(_ note: String) -> some View {
-        let failed: Bool = { if case .unreachable = state.status { return true }; return false }()
-        return HStack(alignment: .top, spacing: 8) {
-            if failed {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(P.cutaway)
-            } else {
-                ProgressView().controlSize(.mini)
-            }
-            Text(note).font(T.callout).foregroundStyle(P.ink2).fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-            Spacer(minLength: 0)
-            if failed { Button("Retry") { state.connect() }.buttonStyle(LinkButton()) }
-        }
-        .accessibilityElement(children: .contain)
     }
 
     /// The selected model cannot do real work (the Demo model, or no key):
@@ -132,16 +224,6 @@ struct PopoverView: View {
         .onAppear { if state.chatgptSignIn == .unchecked { state.checkChatGPTPlan() } }
     }
 
-    /// What streams, and to whom, while connected.
-    var sending: some View {
-        HStack(spacing: 6) {
-            Circle().fill(P.canopy).frame(width: 6, height: 6)
-            Text(state.sendingText).font(T.callout).foregroundStyle(P.ink2).lineLimit(2)
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
     var header: some View {
         HStack(spacing: 8) {
             DropMark(size: 24)
@@ -158,34 +240,6 @@ struct PopoverView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
         }
-    }
-
-    var askField: some View {
-        HStack(spacing: 8) {
-            Button { state.listening ? state.stopListening() : state.startListening() } label: {
-                ZStack {
-                    Circle().fill(state.listening ? OB.action : Color.clear)
-                    Circle().stroke(state.listening ? Color.clear : P.canopy, lineWidth: 1.2)
-                    Image(systemName: "mic.fill").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(state.listening ? .white : P.canopy)
-                }
-                .frame(width: 32, height: 32)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(state.listening ? "Stop listening" : "Talk")
-            .help("Talk: hold \(state.companion.talk.display)")
-            TextField("What should Skyfall do?", text: $state.draft)
-                .textFieldStyle(.plain)
-                .font(T.body)
-                .foregroundStyle(P.ink)
-                .focused($askFocused)
-                .onSubmit { state.ask(state.draft) }
-        }
-        .padding(.leading, 6)
-        .padding(.trailing, 8)
-        .frame(height: 46)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.field).fill(P.surfaceSunken))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.field).stroke(askFocused ? P.canopy : P.hairlineStrong, lineWidth: askFocused ? 1.5 : 0.5))
     }
 
     /// The talk shortcut, in words, right under the field (users asked for a
@@ -249,7 +303,7 @@ struct PopoverView: View {
     var mode: some View {
         VStack(alignment: .leading, spacing: 7) {
             liveToggle.padding(.bottom, 3)
-            ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent)
+            ModeSegments(mode: $state.mode, driveAllowed: state.driveConsent).disabled(active)
             Text(BrainLaunch.provider(named: state.provider).scripted && state.mode != .guide
                  ? "The Demo model always runs as a dry run (or Guide): it plans and clicks nothing."
                  : state.mode.note).font(T.callout).foregroundStyle(P.ink2)
@@ -372,5 +426,38 @@ struct PopoverView: View {
         let f = DateFormatter()
         f.dateFormat = "EEE"
         return f.string(from: d)
+    }
+}
+
+/// Rounded, eight-lobed glass cursor drawn at the screen's backing scale.
+private struct SkyfallOrb: View {
+    var body: some View {
+        Canvas { context, size in
+            let k = min(size.width, size.height) / 64
+            context.scaleBy(x: k, y: k)
+            let center = CGPoint(x: 32, y: 32)
+            var outline = Path()
+            for index in 0...160 {
+                let angle = CGFloat(index) * .pi / 80
+                let radius: CGFloat = 28.9 + 1.9 * cos(8 * angle)
+                let p = CGPoint(x: 32 + radius * cos(angle), y: 32 + radius * sin(angle))
+                if index == 0 { outline.move(to: p) } else { outline.addLine(to: p) }
+            }
+            outline.closeSubpath()
+            let colors = [Color(red: 0.34, green: 0.90, blue: 1), Color(red: 0.09, green: 0.61, blue: 1),
+                          Color(red: 0.25, green: 0.47, blue: 0.99), Color(red: 0.78, green: 0.98, blue: 1)]
+            context.fill(outline, with: .radialGradient(Gradient(colors: colors), center: center,
+                                                        startRadius: 5, endRadius: 31))
+            context.stroke(outline, with: .color(.white.opacity(0.68)), lineWidth: 1.4)
+            var pointer = Path()
+            pointer.move(to: CGPoint(x: 21, y: 25))
+            pointer.addQuadCurve(to: CGPoint(x: 26, y: 20), control: CGPoint(x: 19, y: 18))
+            pointer.addLine(to: CGPoint(x: 44, y: 27))
+            pointer.addQuadCurve(to: CGPoint(x: 43, y: 34), control: CGPoint(x: 51, y: 31))
+            pointer.addQuadCurve(to: CGPoint(x: 34, y: 43), control: CGPoint(x: 35, y: 34))
+            pointer.addQuadCurve(to: CGPoint(x: 27, y: 43), control: CGPoint(x: 30, y: 50))
+            pointer.closeSubpath()
+            context.fill(pointer, with: .color(Color(red: 0.035, green: 0.16, blue: 0.43)))
+        }.accessibilityHidden(true)
     }
 }
