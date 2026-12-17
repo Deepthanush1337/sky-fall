@@ -206,7 +206,7 @@ def test_local_speech_error_is_concise_and_ui_privacy_validates(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")
     from skyfall.desktop import window
-    from skyfall.desktop.overlay import Overlay
+    from skyfall.desktop.overlay import Overlay, ScreenAccessFrame
     from skyfall.commands import parse_line
     from skyfall.elements import parse_table
 
@@ -252,5 +252,81 @@ def test_local_speech_error_is_concise_and_ui_privacy_validates(monkeypatch):
     overlay.add(parse_line("erase @keepbox", width=1280, height=720), f, screen)
     assert not overlay.marks
     overlay.close()
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage
+
+    access = ScreenAccessFrame()
+    assert bool(access.windowFlags() & Qt.WindowType.WindowTransparentForInput)
+    assert access.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    access.start(screen, state="drive")
+    app.processEvents()
+    assert access.isVisible() and access.state == "drive" and access._timer.isActive()
+    img = QImage(access.size(), QImage.Format.Format_ARGB32)
+    img.fill(0)
+    access.render(img)
+    assert img.pixelColor(access.width() // 2, 1).alpha() > 80
+    assert img.pixelColor(access.width() // 2, access.height() // 2).alpha() == 0
+    access.set_state("listening")
+    assert access.state == "listening"
+    access.set_state("paused")
+    assert access.state == "paused"
+    access.start(screen, state="background", area=(100, 100, 300, 200))
+    assert access._area_box is not None and round(access._area_box.width()) == round(
+        300 * access.width() / screen.width_pt
+    )
+    access.stop()
+    assert not access.isVisible() and not access._timer.isActive()
+    access.close()
     bar.close()
     app.processEvents()
+
+
+@pytest.mark.parametrize(
+    "task,expected",
+    [
+        ("Halo, can you open YouTube?", "https://www.youtube.com/"),
+        ("Launch Calculator.", "Calculator"),
+        (
+            "Hello, could you open You Tube and search for red roses?",
+            "https://www.youtube.com/results?search_query=red+roses",
+        ),
+        (
+            "Halo, can you open YouTube and play the Loo song serbun?",
+            "https://www.youtube.com/results?search_query=the+Loo+song+serbun",
+        ),
+    ],
+)
+def test_windows_launch_without_start_menu(monkeypatch, task, expected):
+    from skyfall.providers.fake import FakeProvider
+    from skyfall.server import session
+
+    as_brain_host(monkeypatch, "windows")
+    _fake_capture(monkeypatch)
+    recorder = DryRunBackend()
+    monkeypatch.setattr(backend, "live_backend", lambda: recorder)
+    calls = []
+    model = FakeProvider(script=['say "Which result?"\n'])
+    monkeypatch.setattr(session, "get_provider", lambda *_: model)
+
+    async def no_match(url):
+        assert url == expected
+        return None
+
+    monkeypatch.setattr("skyfall.youtube.resolve", no_match)
+    messages = []
+    s = approved(messages.append)
+    s.voice_monitor = Monitor(s.stop)
+    s.task = task
+
+    async def launch(name, stop):
+        calls.append(name)
+        return 101, "chrome"
+
+    monkeypatch.setattr(wire.native, "launch", launch)
+    monkeypatch.setattr(wire.native, "foreground", lambda: (101, Path("chrome.exe")))
+    assert asyncio.run(s.run()) == 0, messages
+    assert calls == [expected] and not recorder.posted
+    assert not model.calls
+    if "play" in task:
+        assert any("Which song" in line for line in messages)

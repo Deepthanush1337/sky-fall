@@ -38,7 +38,7 @@ from ..capture.displays import list_displays
 from ..config import split_spec
 from ..safety.gate import TypedLine
 from . import native
-from .overlay import Approval, AreaPicker, Overlay, Pill
+from .overlay import Approval, AreaPicker, Overlay, Pill, ScreenAccessFrame
 from .store import configuration as load_config, save_key, Store
 from ..redact import redact
 from .handsfree import drive
@@ -260,6 +260,7 @@ class Workspace(Floating):
         self.setup_surface()
         self.pill = Pill()
         self.overlay = Overlay()
+        self.access_frame = ScreenAccessFrame()
         self.area_picker = AreaPicker()
         self.area = None
         self.area_picker.picked.connect(self.set_area)
@@ -1295,6 +1296,7 @@ class Workspace(Floating):
                 self.indicator.stop.setToolTip("Stop task")
                 self.indicator.dock(self.screen(), self.geometry().center().x())
                 self.showMinimized()
+                self.access_frame.start(screen, state="listening" if handsfree else session.mode, area=area)
                 self.indicator.show()
             self.session = session
             self.log.clear()
@@ -1319,6 +1321,14 @@ class Workspace(Floating):
         self.indicator.status.setText(f"Voice Drive · {text}")
         self.indicator.dock(self.indicator.screen(), center)
         self.state.setText(text)
+        low = text.casefold()
+        self.access_frame.set_state(
+            "paused"
+            if "paused" in low
+            else "listening"
+            if any(w in low for w in ("listening", "hearing", "answer"))
+            else "working"
+        )
 
     def show_message(self, line):
         if self.operation == "handsfree" and line.startswith("voice request: "):
@@ -1503,6 +1513,7 @@ class Workspace(Floating):
         for item in (self.chip, self.badge, self.demo_button, self.drive, self.hide_bar):
             item.setEnabled(True)
         self.pill.finish(False)
+        self.access_frame.stop()
         self.indicator.hide()
         self.indicator.stop.setEnabled(True)
         if self.operation == "voice":
@@ -1594,6 +1605,7 @@ class Workspace(Floating):
             event.ignore()
         else:
             self.pill.close()
+            self.access_frame.close()
             self.overlay.close()
             self.area_picker.close()
             self.indicator.close()

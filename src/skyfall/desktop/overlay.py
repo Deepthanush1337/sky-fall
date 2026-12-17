@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from math import atan2, cos, sin
+from math import atan2, cos, pi, sin
+import os
+import sys
 import threading
 import time
 import re
 
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, Signal
-from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QTextDocument
+from PySide6.QtGui import QColor, QCursor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QTextDocument
 from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QLabel, QHBoxLayout
 
 from ..draw import strip_links
@@ -461,4 +463,163 @@ class Overlay(QWidget):
                 p.translate(x + 12, y + 9)
                 doc.drawContents(p, QRectF(0, 0, w - 24, h - 18))
             p.restore()
+        p.end()
+
+
+WDA_EXCLUDEFROMCAPTURE = 0x00000011
+
+
+def exclude_from_capture(widget: QWidget) -> None:
+    """Keep Skyfall overlays hidden from screen capture on Windows 10/11."""
+    if sys.platform != "win32" or os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return
+    try:
+        import ctypes
+
+        hwnd = int(widget.winId())
+        if hwnd:
+            ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)
+    except Exception:
+        pass
+
+
+ACCESS_PALETTES = {
+    "drive": ("#38bdf8", "#3b82f6", "#6366f1"),
+    "working": ("#38bdf8", "#3b82f6", "#6366f1"),
+    "listening": ("#2dd4bf", "#38bdf8", "#0ea5e9"),
+    "paused": ("#f59e0b", "#fbbf24", "#f97316"),
+    "background": ("#6366f1", "#8b5cf6", "#a855f7"),
+    "guide": ("#60a5fa", "#38bdf8", "#818cf8"),
+    "dry-run": ("#60a5fa", "#38bdf8", "#818cf8"),
+}
+
+
+class ScreenAccessFrame(QWidget):
+    """Click-through ambient edge glow indicating active computer/screen access."""
+
+    def __init__(self):
+        super().__init__(None, FLAGS | Qt.WindowType.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.state = "drive"
+        self._active = False
+        self._phase = 0.0
+        self._area_box = None
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+
+    def _resolve_output(self, screen):
+        output = _screen_for_geometry(screen)
+        if output is not None:
+            return output
+        screens = QApplication.screens()
+        idx = getattr(screen, "display_id", 1) - 1
+        return screens[idx] if 0 <= idx < len(screens) else QApplication.primaryScreen()
+
+    @staticmethod
+    def _map_area(area, screen, widget_w: int, widget_h: int) -> QRectF | None:
+        if (
+            area is None
+            or screen is None
+            or widget_w <= 0
+            or widget_h <= 0
+            or screen.width_pt <= 0
+            or screen.height_pt <= 0
+        ):
+            return None
+        ax = max(0.0, min(float(widget_w - 2), (area[0] - screen.x) * widget_w / screen.width_pt))
+        ay = max(0.0, min(float(widget_h - 2), (area[1] - screen.y) * widget_h / screen.height_pt))
+        ar = max(ax + 2.0, min(float(widget_w), (area[0] + area[2] - screen.x) * widget_w / screen.width_pt))
+        ab = max(ay + 2.0, min(float(widget_h), (area[1] + area[3] - screen.y) * widget_h / screen.height_pt))
+        return QRectF(ax, ay, ar - ax, ab - ay)
+
+    def start(self, screen, *, state="drive", area=None):
+        output = self._resolve_output(screen)
+        if output is None:
+            return
+        self.setGeometry(output.geometry())
+        self.state = state if state in ACCESS_PALETTES else "drive"
+        self._area_box = self._map_area(area, screen, self.width(), self.height())
+        self._phase = 0.0
+        self._active = True
+        self.show()
+        exclude_from_capture(self)
+        self._timer.start(80)
+        self.update()
+
+    def set_state(self, state: str):
+        normalized = state if state in ACCESS_PALETTES else "drive"
+        if normalized != self.state:
+            self.state = normalized
+            if self._active:
+                self.update()
+
+    def stop(self):
+        self._active = False
+        self._area_box = None
+        self._timer.stop()
+        self.hide()
+
+    def _tick(self):
+        if not self._active:
+            self._timer.stop()
+            return
+        self._phase = (self._phase + 0.035) % 1.0
+        self.update()
+
+    def closeEvent(self, event):
+        self.stop()
+        event.accept()
+
+    def paintEvent(self, event):
+        if not self._active or self.width() <= 2 or self.height() <= 2:
+            return
+        p = QPainter(self)
+        bounds = QRectF(0.0, 0.0, float(self.width()), float(self.height()))
+        p.setClipRect(bounds)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        box = self._area_box.intersected(bounds) if self._area_box is not None else bounds
+        if box.width() < 4 or box.height() < 4:
+            p.end()
+            return
+        pulse = 0.72 + 0.28 * sin(self._phase * 2.0 * pi)
+        c1, c2, c3 = (QColor(h) for h in ACCESS_PALETTES.get(self.state, ACCESS_PALETTES["drive"]))
+        edge_alpha = int(160 * pulse)
+        mid_alpha = int(52 * pulse)
+        band = min(18.0, box.width() / 6.0, box.height() / 6.0)
+        x0, y0, x1, y1 = box.left(), box.top(), box.right(), box.bottom()
+        # Four inward linear-gradient edge bands stay strictly within widget bounds.
+        edges = [
+            (QRectF(x0, y0, box.width(), band), (x0, y0), (x0, y0 + band), c1),
+            (QRectF(x0, y1 - band, box.width(), band), (x0, y1), (x0, y1 - band), c3),
+            (QRectF(x0, y0, band, box.height()), (x0, y0), (x0 + band, y0), c2),
+            (QRectF(x1 - band, y0, band, box.height()), (x1, y0), (x1 - band, y0), c2),
+        ]
+        p.setPen(Qt.PenStyle.NoPen)
+        for rect, start_pt, end_pt, tint in edges:
+            grad = QLinearGradient(*start_pt, *end_pt)
+            outer = QColor(tint)
+            outer.setAlpha(edge_alpha)
+            mid = QColor(c2)
+            mid.setAlpha(mid_alpha)
+            zero = QColor(tint)
+            zero.setAlpha(0)
+            grad.setColorAt(0.0, outer)
+            grad.setColorAt(0.45, mid)
+            grad.setColorAt(1.0, zero)
+            p.fillRect(rect, grad)
+        sweep_x = x0 + box.width() * (0.5 + 0.5 * cos(self._phase * 2.0 * pi))
+        ring = QLinearGradient(x0, y0, x1, y1)
+        c1_edge, c2_edge, c3_edge = QColor(c1), QColor(c2), QColor(c3)
+        c1_edge.setAlpha(int(230 * pulse))
+        c2_edge.setAlpha(int(245 * pulse))
+        c3_edge.setAlpha(int(230 * pulse))
+        mid_stop = max(0.05, min(0.95, (sweep_x - x0) / max(1.0, box.width())))
+        ring.setColorAt(0.0, c1_edge)
+        ring.setColorAt(mid_stop, c2_edge)
+        ring.setColorAt(1.0, c3_edge)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(ring, 2.0))
+        p.drawRect(box.adjusted(1.0, 1.0, -1.0, -1.0))
         p.end()

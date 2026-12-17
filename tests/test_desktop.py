@@ -279,14 +279,17 @@ def test_workspace_navigation_and_run(monkeypatch):
         app.processEvents()
         assert widget.indicator.isVisible()
         assert widget.indicator.status.text() == "Previewing"
+        assert widget.access_frame.isVisible() and widget.access_frame.state == "dry-run"
         widget.indicator.stop.click()
         wait()
+        assert not widget.access_frame.isVisible()
         assert widget.state.text() == "Stopped" and not widget.indicator.isVisible()
         assert widget.mode.currentIndex() == 0
     # Default Drive skips per-click prompts (False); opting into confirm_box sends confirmations=True.
     seen_confirmations = []
 
     async def capture_drive_session(session):
+        assert widget.access_frame.state == "drive"
         seen_confirmations.append(session.cfg.confirmations)
         session.stop.trigger("test done")
         return 1
