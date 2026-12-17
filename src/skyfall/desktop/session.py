@@ -1,4 +1,4 @@
-"""Windows sessions use the CLI engine with in-memory storage and explicit screen scope."""
+"""Explicitly scoped sessions for the Windows v1 desktop client."""
 
 from __future__ import annotations
 
@@ -21,6 +21,10 @@ MODELS = {
     "Offline demo": DEMO,
     "Ollama": "ollama:gemma3:4b",
     "LM Studio": "lmstudio:local-model",
+    "vLLM": "vllm:local-model",
+    "DeepSeek": cli.DEFAULT_PING_MODELS["deepseek"],
+    "Vercel": "vercel:google/gemini-3.1-flash-lite",
+    "OpenAI compatible": "openai-compatible:local-model",
     "Gemini": cli.DEFAULT_PING_MODELS["gemini"],
     "OpenRouter": Config().provider,
     "OpenAI": cli.DEFAULT_PING_MODELS["openai"],
@@ -62,7 +66,36 @@ class SelectedScreen:
 
 
 class Session:
-    def __init__(self, cfg: Config, provider: str, task: str, display: int, live: bool, emit: Callable[[str], None]):
+    def __init__(
+        self,
+        cfg: Config,
+        provider: str,
+        task: str,
+        display: int,
+        live: bool,
+        emit: Callable[[str], None],
+        *,
+        mode=None,
+        target=None,
+        decider="local",
+        prompt=None,
+        draw=None,
+        typed_line=None,
+    ):
+        from ..safety.gate import TypedLine
+
+        self.mode = mode or ("drive" if live else "dry-run")
+        if self.mode not in ("drive", "background", "guide", "dry-run") or live != (
+            self.mode in ("drive", "background")
+        ):
+            raise ValueError("Mode needs explicit consent.")
+        if self.mode == "background" and not target:
+            raise ValueError("Select an app for Background mode.")
+        self.target = target
+        self.prompt = prompt
+        self.draw = draw
+        self.typed_line = typed_line or TypedLine()
+        self.voice_model = VOICE_MODEL
         vendor, model = split_spec(provider)
         self.demo = provider == DEMO
         if self.demo and live:
@@ -84,7 +117,9 @@ class Session:
             cfg,
             provider=provider,
             display=display,
-            decider="local",
+            decider=decider,
+            log_sessions=False,
+            app_notes=False,
             confirmations=True,
             risk_check="mutating",
             dry_run=not live,
@@ -96,7 +131,6 @@ class Session:
         self.result = None
         self.live = live
         self.voice_monitor = None
-        self.navigation = None
 
     def capture(self):
         if self.demo:
@@ -128,28 +162,19 @@ class Session:
             await asyncio.sleep(0.4)  # Let Windows minimize the workspace before capturing.
         if self.stop.stopped:
             return 1
-        args = cli.build_parser().parse_args(["run", "--quiet"])
-        args.live, args.text, args.no_tap = self.live, self.task, self.demo
-        job = asyncio.create_task(cli._run_async(args, self.cfg, desktop=self))
-        try:
-            while not job.done():
-                if self.stop.stopped:
-                    job.cancel()
-                    break
-                await asyncio.wait([job], timeout=0.08)
-            return await job
-        except asyncio.CancelledError:
-            if self.stop.stopped:
-                return 1
-            raise
-        finally:
-            if not job.done():
-                job.cancel()
-                await asyncio.gather(job, return_exceptions=True)
+        from .wire import run_client
+
+        return await run_client(self)
 
 
 async def dictate(
-    finish: threading.Event, cancel: threading.Event, language: str, *, sources=None, transcriber=None
+    finish: threading.Event,
+    cancel: threading.Event,
+    language: str,
+    *,
+    sources=None,
+    transcriber=None,
+    voice_model=VOICE_MODEL,
 ) -> str:
     """Record one bounded utterance. Nothing is sent or typed on completion."""
     from ..audio.sources import mic_chunks
@@ -175,7 +200,7 @@ async def dictate(
                 break
     if cancel.is_set() or not samples:
         return ""
-    model = transcriber or local_speech.LocalTranscription(VOICE_MODEL, language)
+    model = transcriber or local_speech.LocalTranscription(voice_model, language)
     text = await transcribe(model, bytes(samples), rate)
     return "" if cancel.is_set() else text.strip()
 

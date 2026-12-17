@@ -432,7 +432,23 @@ impl Capture for WinCapture {
                 keep: *part,
             })
             .collect();
-        let img = frame::composite(plan.region, &layers);
+        let mut img = frame::composite(plan.region, &layers);
+        use skyfall_client_core::{backend::Accessibility, privacy::AxNode};
+        fn mask(nodes: &[AxNode], img: &mut Bgra) -> Result<(), String> {
+            for node in nodes {
+                if node.secure {
+                    img.mask(node.rect)?;
+                } else {
+                    mask(&node.children, img)?;
+                }
+            }
+            Ok(())
+        }
+        let nodes = super::ax::WinAx::new(false)?.tree(target, plan.region, [img.width, img.height])?;
+        if nodes.is_empty() || probe::start_time(target.pid) != Some(target.start_time) {
+            return Err("capture: cannot verify protected fields".into());
+        }
+        mask(&nodes, &mut img)?;
         self.encode(img, Some(target))
     }
 }

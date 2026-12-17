@@ -113,6 +113,14 @@ class VoicePipeline:
         if asyncio.iscoroutine(r):
             await r
 
+    async def preview(self, pcm: bytes, rate: int) -> str:
+        """Return a likely partial request for display only. Never dispatch it."""
+        text = clean_transcript(await self.stt.transcribe(pcm, rate))
+        if len(text.split()) < self.min_words_for_intent:
+            return ""
+        probability, _ = await self._addressed(text, partial=True)
+        return text if probability is not None and probability >= self.act_threshold else ""
+
     async def run(self, chunks: AsyncIterator[tuple[bytes, int]]) -> list[VoiceEvent]:
         start = time.monotonic()
         vad: EnergyVAD | None = None

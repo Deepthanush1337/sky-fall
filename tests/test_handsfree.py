@@ -139,7 +139,7 @@ def test_general_request_only_runs_after_speech_ends(monkeypatch):
     seen = []
 
     async def run_task():
-        assert s.voice_monitor is not None and s.navigation is None
+        assert s.voice_monitor is not None
         seen.append(s.task)
         s.result = SimpleNamespace(status="done")
         return 0

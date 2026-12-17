@@ -203,7 +203,10 @@ def test_every_line_break_in_typed_text_asks(brk):
 )
 def test_typing_under_held_modifiers_is_a_chord(monkeypatch, platform, script):
     ran, asked = run(monkeypatch, [SEARCH], [script], focus=FIELD, platform=platform)
-    assert len(asked) == 1 and asked[0].startswith("type ")
+    if script.startswith(("hold ctrl", "hold cmd")):
+        assert not asked  # never present a way to approve a hard denial
+    else:
+        assert len(asked) == 1 and asked[0].startswith("type ")
     assert not any(x.startswith("type ") for x in ran)
 
 

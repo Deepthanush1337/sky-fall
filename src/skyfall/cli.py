@@ -721,14 +721,14 @@ def watch_user_input(brain, executor, loop):
     return on_user_input
 
 
-async def _run_async(args, cfg: Config, *, desktop=None) -> int:
+async def _run_async(args, cfg: Config) -> int:
     # Register resources as they come up. Partial startup, rejected voice
     # requests, cancellation and provider errors all unwind the same way.
     async with AsyncExitStack() as resources:
-        return await _run_session(args, cfg, resources, desktop)
+        return await _run_session(args, cfg, resources)
 
 
-async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) -> int:
+async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
     from .brain import Brain, BrainConfig, Printer, timing_table
@@ -747,16 +747,15 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
 
     live = bool(args.live)
     clock = SessionClock()
-    out = desktop if desktop else Printer(clock)
-    tele = Telemetry(cfg.runs_dir, clock, enabled=desktop is None)
+    out = Printer(clock)
+    tele = Telemetry(cfg.runs_dir, clock)
     resources.callback(tele.close)
     resources.push_async_callback(aclose_all)
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"skyfall {__version__} | mode={mode} | session {tele.session_id}")
 
     try:
-        navigation = desktop.navigation if desktop else None
-        provider = navigation or get_provider(cfg.provider, cfg)
+        provider = get_provider(cfg.provider, cfg)
     except (ValueError, ImportError) as exc:
         from .redact import redact
 
@@ -786,15 +785,12 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
     )
 
     try:
-        if desktop:
-            display, backend = desktop.capture()
-        else:
-            display = pick_display(cfg.display)
-            backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
+        display = pick_display(cfg.display)
+        backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
     except Exception as exc:
         out(f"capture unavailable: {exc}")
         return 2
-    killswitch = desktop.stop if desktop else KillSwitch()
+    killswitch = KillSwitch()
     exec_backend = make_input_backend(live)
     executor = Executor(exec_backend, clock, killswitch, live=live)
     call_soon = asyncio.get_running_loop().call_soon_threadsafe
@@ -830,12 +826,12 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
         threshold=cfg.risk_threshold,
         timeout_s=cfg.risk_timeout_s,
         mode=cfg.risk_check,
-        confirm=desktop.confirm if desktop else terminal_confirm,
+        confirm=terminal_confirm,
         live=live,
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
         fast_path=cfg.risk_fast_path,
     )
-    tasks = TaskStore(":memory:" if desktop else Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+    tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     resources.callback(tasks.close)
     from .act.ax import element_chain
     from .act.focus import make_front_app
@@ -851,8 +847,8 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
         tasks=tasks,
         killswitch=killswitch,
         printer=out,
-        cursor=None if desktop and desktop.demo else cursor_position,
-        ax_chain=None if desktop or sys.platform == "win32" else element_chain,
+        cursor=cursor_position,
+        ax_chain=None if sys.platform == "win32" else element_chain,
         # Keyboard lines after a terminal confirmation go back to the target
         # app first (issue #236). Live only: dry-run never asks.
         front_app=make_front_app() if live else None,
@@ -862,7 +858,7 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
             max_tokens=cfg.max_tokens,
             frames_per_turn=cfg.frames_per_turn,
             app_response_timeout_s=cfg.app_response_timeout_s,
-            coordinate_space="pixels" if navigation else cfg.coordinate_space,
+            coordinate_space=cfg.coordinate_space,
             language=cfg.stt_language,
             dry_run=not live,
             show_events=not args.quiet,
@@ -875,19 +871,12 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
 
         loop = asyncio.get_running_loop()
         on_user_input = watch_user_input(brain, executor, loop)
-        if desktop and desktop.voice_monitor is not None:
-            # Voice Drive owns a single Esc monitor across listening and actions.
-            # Two simultaneous hooks would count one physical Esc twice.
-            monitor = desktop.voice_monitor
-            monitor.on_user_input = on_user_input
-            resources.callback(setattr, monitor, "on_user_input", None)
-        else:
-            monitor = UserInputMonitor(
-                killswitch,
-                on_user_input=on_user_input if live else None,
-                on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
-            ).start()
-            resources.callback(monitor.stop)
+        monitor = UserInputMonitor(
+            killswitch,
+            on_user_input=on_user_input if live else None,
+            on_kill=lambda: loop.call_soon_threadsafe(out, "KILL SWITCH: Esc x2, stopping"),
+        ).start()
+        resources.callback(monitor.stop)
         brain.user_idle = monitor.idle_for
         if monitor.error:
             out(f"warning: {monitor.error}; Esc x2 and user-input interruption are OFF")
@@ -961,9 +950,6 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack, desktop) ->
             + (f" [{result.error}]" if result.error else "")
         )
     ok = {"done", "asked", "max_turns"} | ({"unverified"} if not live else set())  # dry-run cannot verify
-    if desktop:
-        desktop.result = result
-        return 0 if result.status in ok else 1
     print(
         "\nPer-action clocks (ms): obs=observation net=transport inf=inference line=writing the line "
         "disp=dispatch app=app response fb=feedback"

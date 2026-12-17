@@ -1,0 +1,384 @@
+"""The Qt client speaks the same authenticated v1 protocol as the native clients."""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import AsyncExitStack
+import hmac
+from io import BytesIO
+import json
+import secrets
+from types import SimpleNamespace
+import uuid
+
+from PIL import Image
+from websockets.asyncio.client import connect
+from websockets.asyncio.server import serve
+
+from .. import draw
+from ..act.backend import make_input_backend
+from ..act.executor import Executor
+from ..act.focus import WindowsFrontApp, bring_to_front
+from ..act.interrupt import UserInputMonitor
+from ..clock import SessionClock
+from ..commands import Command, MUTATING, parse_line
+from ..providers._http import aclose_all
+from ..server import Hub, OWNER_APP_ROLE, OWNER_BRAIN_ROLE, owner_proof, take_owner_token
+from ..server.session import HEADER
+from ..types import DisplayGeometry, Frame
+from . import native
+
+
+def proof_ok(token, nonce, data):
+    reply = data.get("owner_proof")
+    return isinstance(reply, str) and hmac.compare_digest(
+        reply.encode(), owner_proof(token, OWNER_BRAIN_ROLE, nonce).encode()
+    )
+
+
+class DesktopClient:
+    def __init__(self, s, ws):
+        self.s, self.ws = s, ws
+        self.clock = SessionClock()
+        self.seq = 0
+        self.frames = {}
+        self.surface = None
+        self.monitor = None
+        self.executor = None
+        self.identity = None
+        self.bound = None
+        self.mutations = 0
+        self.verified = False
+        self.asked = False
+        self.seen = False
+        self.working = False
+        self.events = 0
+        self.confirming = False
+        self.session_id = None
+        self.last_table = None
+        self.ui = None
+
+    async def send(self, kind, **data):
+        await self.ws.send(
+            json.dumps(
+                dict(type=kind, id=uuid.uuid4().hex, session=self.session_id, ts=self.clock.now(), data=data),
+                allow_nan=False,
+            )
+        )
+
+    async def begin(self, token, stack):
+        s = self.s
+        self.screen, self.source = s.capture()
+        screen = self.screen
+        self.real = not s.demo and self.source.name == "mss"
+        nonce = secrets.token_hex(24)
+        await self.send(
+            "session.create",
+            client="skyfall-windows/0.2",
+            platform="windows",
+            modes=["dry-run", "background", "drive", "guide"],
+            mode=s.mode,
+            drive_consent=s.mode == "drive",
+            input_backend="sendinput" if s.live else "dry-run",
+            confirmations=True,
+            app_notes=False,
+            capture="app" if s.target else "screen",
+            **({"target_app": s.target.name} if s.target else {}),
+            displays=[
+                dict(
+                    id=screen.display_id,
+                    origin=[screen.x, screen.y],
+                    width_pt=screen.width_pt,
+                    height_pt=screen.height_pt,
+                    scale=1,
+                )
+            ],
+            capabilities=["draw", "windows.editor", "ax.elements", "routines"],
+            owner_nonce=nonce,
+            owner_proof=owner_proof(token, OWNER_APP_ROLE, nonce),
+        )
+        event = json.loads(await asyncio.wait_for(self.ws.recv(), 5))
+        if event["type"] != "session.created" or not proof_ok(token, nonce, event["data"]):
+            raise RuntimeError("The local brain did not prove its identity. Nothing shared.")
+        self.session_id = event["data"]["session"]
+        if self.real and (s.target or native.surface_binary()):
+            self.surface = await native.Surface.start(screen, s.target, s.mode == "background")
+            stack.push_async_callback(self.surface.close)
+        if s.target and not self.surface:
+            raise RuntimeError("Single-app capture unavailable. Nothing shared.")
+        if s.live:
+            self.monitor = s.voice_monitor or UserInputMonitor(s.stop).start()
+            if not s.voice_monitor:
+                stack.callback(self.monitor.stop)
+            if self.monitor.error:
+                raise RuntimeError("Emergency stop unavailable. " + self.monitor.error)
+            self.monitor.on_user_input = self.takeover
+            stack.callback(setattr, self.monitor, "on_user_input", None)
+        self.executor = Executor(make_input_backend(s.mode == "drive"), self.clock, s.stop, live=s.mode == "drive")
+        self.executor.user_event_count = lambda: self.events
+        stack.callback(self.executor.release_all)
+        await self.capture()
+        await self.send("input.text.append", text=s.task)
+
+    def takeover(self, kind, keycode=None, at=None):
+        if self.confirming:
+            return
+        if kind != "mouse_move":
+            self.events += 1
+            if self.s.mode == "drive":
+                self.s.stop.trigger("Stopped on user input.")
+
+    async def capture(self):
+        s = self.s
+        if s.stop.stopped:
+            raise RuntimeError("Stopped.")
+        if self.real:
+            self.source.check()
+        captured = self.clock.now()
+        geometry = self.screen
+        table = None
+        meta = {}
+        if self.surface:
+            packets = await self.surface.exchange()
+            payload = next(p for p in packets if isinstance(p, bytes))[HEADER.size :]
+            meta = next(p["data"] for p in packets if isinstance(p, dict) and p["type"] == "media.frame.meta")
+            table = next((p["data"] for p in packets if isinstance(p, dict) and p["type"] == "ax.elements"), None)
+            if s.target:
+                region = meta.get("region")
+                if not region or not table:
+                    raise RuntimeError("No verified app frame. Sharing paused.")
+                geometry = DisplayGeometry(self.screen.display_id, *region, 1)
+        else:
+            im = self.source.grab(self.screen, s.cfg.max_edge)
+            buf = BytesIO()
+            im.convert("RGB").save(buf, "JPEG", quality=s.cfg.jpeg_quality)
+            payload = buf.getvalue()
+        if self.real:
+            self.source.check()
+        with Image.open(BytesIO(payload)) as im:
+            w, h = im.size
+        self.seq += 1
+        if meta and meta["seq"] != self.seq:
+            raise RuntimeError("Capture sequence changed.")
+        self.frames[self.seq] = Frame(payload, w, h, self.clock.now(), self.seq, geometry)
+        self.frames.pop(self.seq - 80, None)
+        if s.stop.stopped:
+            raise RuntimeError("Stopped before sharing.")
+        if self.real:
+            self.identity, path = native.foreground()
+            await self.send(
+                "client.state",
+                held=self.executor.held.keys,
+                frontmost_app=path.stem if path and not s.target else (s.target.name if s.target else ""),
+            )
+        meta.update(
+            seq=self.seq,
+            display=self.screen.display_id,
+            width=w,
+            height=h,
+            scale=w / geometry.width_pt,
+            captured=captured,
+        )
+        await self.ws.send(HEADER.pack(1, self.clock.now(), self.seq) + payload)
+        await self.send("media.frame.meta", **meta)
+        if table:
+            if table.get("elements") is not None:
+                self.last_table = table
+            await self.send("ax.elements", **table)
+
+    async def confirm(self, d):
+        s = self.s
+        if not s.live or s.prompt is None or s.stop.stopped:
+            return False
+        front = WindowsFrontApp() if self.real and s.mode == "drive" else None
+        before = front.front_pid() if front else None
+        if front and (not before or (self.bound and before != self.bound)):
+            return False
+        self.confirming = True
+        try:
+            async with asyncio.timeout(55):
+                if await s.prompt(d["summary"]) is not True or s.stop.stopped:
+                    return False
+                if front and not await asyncio.to_thread(bring_to_front, front, before):
+                    return False
+                return not s.stop.stopped
+        except TimeoutError:
+            return False
+        finally:
+            self.confirming = False
+
+    async def apply(self, item):
+        s = self.s
+        if item.get("mode") != s.mode or s.stop.stopped:
+            raise ValueError("Wrong mode or cancelled.")
+        frame = self.frames.get(item.get("frame_seq"))
+        if frame is None:
+            raise ValueError("stale_target")
+        if self.real:
+            self.source.check()
+        line = item["line"]
+        s(f"cmd {item['cmd_id']}  {line}")
+        if item.get("element") and s.mode == "background":
+            return await self.background(item)
+        cmd = parse_line(line, width=frame.width, height=frame.height)
+        if not isinstance(cmd, Command):
+            raise ValueError("The command could not be parsed.")
+        if cmd.verb in draw.ALL_DRAW_VERBS:
+            if s.draw:
+                s.draw(cmd, frame)
+            return {"via": "noop"}
+        if cmd.verb in ("done", "say", "task", "inspect", "wait"):
+            if cmd.verb == "wait" and s.live:
+                await asyncio.sleep(min(cmd.args.get("ms", 0), 5000) / 1000)
+            return {"via": "noop"}
+        if s.mode == "guide":
+            raise ValueError("Guide does not post input.")
+        if s.mode == "dry-run":
+            if s.draw and item.get("target"):
+                s.draw(Command("circle", {**item["target"], "r": 14}, ""), frame)
+            return {"via": "dry-run"}
+        if s.mode == "background":
+            return await self.background(item)
+        if s.target:
+            raise ValueError("Use Background for single-app actions.")
+        if cmd.verb == "open":
+            self.bound, app = await native.launch(cmd.args["text"], s.stop)
+            self.mutations += 1
+            self.verified = not (cmd.args["text"]).startswith(("https:", "http:"))
+            return {"via": "open", "opened_app": app}
+        if self.real and self.bound and native.foreground()[0] != self.bound:
+            raise ValueError("The opened app lost focus. No keys sent.")
+        editor = cmd.verb == "type" and self.bound and native.foreground()[1].name.lower() == "notepad.exe"
+        if editor:
+            for _ in range(30):
+                if s.stop.stopped or native.foreground()[0] != self.bound:
+                    raise RuntimeError("Notepad lost focus. No text sent.")
+                if native.editor_text(self.bound) == "":
+                    break
+                await asyncio.sleep(0.07)
+            else:
+                raise ValueError("Expected a blank Notepad editor. No text sent.")
+        result = await self.executor.execute(cmd, frame)
+        if result.error:
+            raise RuntimeError(result.error)
+        if cmd.verb in MUTATING:
+            self.mutations += 1
+            self.verified = False
+        if editor:
+            for _ in range(15):
+                if native.editor_text(self.bound) == cmd.args["text"]:
+                    self.verified = True
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                raise RuntimeError("Could not verify the text in Notepad. Check it before retrying.")
+        return {"via": "hid-events"}
+
+    async def background(self, item):
+        if not self.surface or not self.s.target or self.s.mode != "background":
+            raise ValueError("No bound Background client.")
+        event = dict(
+            type="computer.commands",
+            session=self.session_id,
+            id=uuid.uuid4().hex,
+            ts=self.clock.now(),
+            data={"cmds": [item]},
+        )
+        packets = await self.surface.exchange(event)
+        reply = next(
+            p["data"]["results"][0] for p in packets if isinstance(p, dict) and p["type"] == "computer.command.results"
+        )
+        if reply["cmd_id"] != item["cmd_id"] or not reply["ok"]:
+            raise RuntimeError(reply.get("error") or "The app refused the action.")
+        self.mutations += 1
+        return reply.get("observed", {})
+
+    async def listen(self):
+        s = self.s
+        refresh = self.clock.now() + 0.25
+        while not s.stop.stopped:
+            if self.clock.now() >= refresh and not s.demo:
+                await self.capture()
+                refresh = self.clock.now() + 0.25
+            try:
+                event = json.loads(await asyncio.wait_for(self.ws.recv(), 0.08))
+            except TimeoutError:
+                continue
+            kind, d = event["type"], event["data"]
+            if event.get("session") != self.session_id:
+                raise RuntimeError("Session changed.")
+            if kind == "computer.commands":
+                for item in d["cmds"]:
+                    try:
+                        observed = await self.apply(item)
+                    except Exception as exc:
+                        s("  REFUSED " + str(exc))
+                        await self.send(
+                            "computer.command.results",
+                            results=[dict(cmd_id=item["cmd_id"], at=self.clock.now(), ok=False, error="input refused")],
+                        )
+                        raise
+                    await self.send(
+                        "computer.command.results",
+                        results=[dict(cmd_id=item["cmd_id"], at=self.clock.now(), ok=True, observed=observed)],
+                    )
+                    if s.live:
+                        refresh = 0
+            elif kind == "confirm.request":
+                ok = await self.confirm(d)
+                await self.send("confirm.reply", confirm_id=d["confirm_id"], approved=ok)
+                if not ok:
+                    s.stop.trigger("Action cancelled or original window unavailable.")
+            elif kind == "ax.query":
+                table = self.last_table or {}
+                await self.send(
+                    "ax.result",
+                    query_id=d["query_id"],
+                    elements=table.get("elements", []),
+                    frame=table.get("frame", [0, 0]),
+                )
+            elif kind == "error":
+                raise RuntimeError(d["message"])
+            elif kind == "say":
+                self.asked = True
+                s("say: " + d["text"])
+            elif kind == "task.updated" and d.get("origin") == "user":
+                self.seen = True
+                if d["state"] == "stopped":
+                    raise RuntimeError("Task interrupted.")
+            elif kind == "computer.label.updated" and self.seen and d["label"] == "Listening":
+                if s.live and not self.mutations and not self.asked:
+                    raise RuntimeError("No action was carried out. The model returned no usable steps.")
+                if not s.live:
+                    status = "done" if s.demo else "previewed" if s.mode == "dry-run" else "guided"
+                elif not self.mutations:
+                    status = "asked"
+                else:
+                    status = "done" if self.verified else "issued"
+                s.result = SimpleNamespace(status=status)
+                s("result: " + status + (" (input sent, outcome unverified)" if status == "issued" else ""))
+                return 0
+        return 1
+
+
+async def run_client(s):
+    token = take_owner_token() or secrets.token_hex(32)
+    hub = Hub(s.cfg, owner_token=token, owner_line=s.typed_line)
+    async with AsyncExitStack() as resources:
+        resources.push_async_callback(aclose_all)
+        try:
+            async with asyncio.timeout(s.cfg.max_seconds + 15):
+                server = await resources.enter_async_context(
+                    serve(hub.websocket, "127.0.0.1", 0, compression=None, max_size=17000000, close_timeout=1)
+                )
+                port = server.sockets[0].getsockname()[1]
+                ws = await resources.enter_async_context(
+                    connect(f"ws://127.0.0.1:{port}/v1/session", proxy=None, compression=None, close_timeout=1)
+                )
+                client = DesktopClient(s, ws)
+                await client.begin(token, resources)
+                return await client.listen()
+        except Exception as exc:
+            s.result = SimpleNamespace(status="stopped" if s.stop.stopped else "error")
+            s("result: " + (str(exc) or "Task timed out. Check the app before retrying."))
+            return 1

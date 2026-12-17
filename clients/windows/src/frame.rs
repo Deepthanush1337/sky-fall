@@ -44,6 +44,27 @@ impl Bgra {
         Ok(Bgra { width, height, data })
     }
 
+    /// Redact in native pixels before downsampling or encoding. Allow for
+    /// fractional DPI and filter bleed at the boundary.
+    pub fn mask(&mut self, [x, y, w, h]: [i64; 4]) -> Result<(), String> {
+        if w <= 0 || h <= 0 {
+            return Err("protected field has unknown bounds".into());
+        }
+        let lo = |a: i64| a.saturating_sub(5).max(0) as usize;
+        let hi = |a: i64, b: i64, m: u32| a.saturating_add(b).saturating_add(5).clamp(0, m as i64) as usize;
+        let (x0, x1) = (lo(x), hi(x, w, self.width));
+        if x0 >= x1 {
+            return Ok(());
+        }
+        for row in lo(y)..hi(y, h, self.height) {
+            let start = row * self.width as usize;
+            for p in self.data[(start + x0) * 4..(start + x1) * 4].chunks_exact_mut(4) {
+                p.copy_from_slice(&[0, 0, 0, 255]);
+            }
+        }
+        Ok(())
+    }
+
     fn px(&self, x: u32, y: u32) -> &[u8] {
         let i = (y as usize * self.width as usize + x as usize) * 4;
         &self.data[i..i + 4]

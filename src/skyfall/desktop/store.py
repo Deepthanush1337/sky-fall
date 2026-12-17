@@ -1,0 +1,92 @@
+"""Opt-in Windows history. Secrets use Credential Manager and rows use DPAPI."""
+
+from dataclasses import fields
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import hashlib
+
+from ..config import Config, load_config
+
+
+def key_name(cfg, vendor):
+    endpoint = cfg.base_url(vendor)
+    return "Skyfall/" + vendor + "/" + hashlib.sha256(endpoint.encode()).hexdigest()[:24]
+
+
+def save_key(cfg, vendor, key):
+    import win32cred
+
+    name = key_name(cfg, vendor)
+    if not key:
+        win32cred.CredDelete(name, win32cred.CRED_TYPE_GENERIC, 0)
+        return
+    win32cred.CredWrite(
+        dict(
+            Type=win32cred.CRED_TYPE_GENERIC,
+            TargetName=name,
+            UserName=vendor,
+            CredentialBlob=key.encode("utf-8"),
+            Persist=win32cred.CRED_PERSIST_LOCAL_MACHINE,
+        ),
+        0,
+    )
+
+
+class DesktopConfig(Config):
+    def api_key(self, vendor):
+        if sys.platform == "win32":
+            import win32cred
+            import pywintypes
+
+            try:
+                data = win32cred.CredRead(key_name(self, vendor), win32cred.CRED_TYPE_GENERIC, 0)
+                return data["CredentialBlob"].decode("utf-8")
+            except pywintypes.error as e:
+                if e.winerror != 1168:
+                    raise
+        return super().api_key(vendor)
+
+
+def configuration():
+    cfg = load_config()
+    return DesktopConfig(**{f.name: getattr(cfg, f.name) for f in fields(cfg)})
+
+
+class Store:
+    def __init__(self, path=None):
+        self.path = path or Path.home() / ".skyfall" / "workspace.sqlite"
+
+    def db(self):
+        self.path.parent.mkdir(exist_ok=True, parents=True)
+        db = sqlite3.connect(self.path)
+        db.execute("CREATE TABLE IF NOT EXISTS saved(id INTEGER PRIMARY KEY, kind TEXT, body BLOB)")
+        return db
+
+    def add(self, kind, entry):
+        import win32crypt
+
+        payload = win32crypt.CryptProtectData(json.dumps(entry).encode(), "Skyfall", None, None, None, 1)
+        with self.db() as db:
+            db.execute("INSERT INTO saved(kind,body) VALUES (?,?)", (kind, payload))
+            db.execute(
+                "DELETE FROM saved WHERE kind=? AND id NOT IN (SELECT id FROM saved WHERE kind=? ORDER BY id DESC LIMIT 20)",
+                (kind, kind),
+            )
+
+    def read(self, kind):
+        if not self.path.is_file():
+            return []
+        import win32crypt
+
+        with self.db() as db:
+            return [
+                json.loads(win32crypt.CryptUnprotectData(r[0], None, None, None, 1)[1])
+                for r in db.execute("SELECT body FROM saved WHERE kind=? ORDER BY id DESC", (kind,))
+            ]
+
+    def clear(self, kind):
+        if self.path.is_file():
+            with self.db() as db:
+                db.execute("DELETE FROM saved WHERE kind=?", (kind,))

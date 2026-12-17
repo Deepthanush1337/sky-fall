@@ -209,6 +209,18 @@ def match(
     request = _POLITE.sub("", text.strip())
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
+    if platform == "windows" and (
+        note := re.fullmatch(
+            r"(?:open|launch|start)\s+(?:the\s+)?note\s*pad[, ]+(?:and\s+)?(?:then\s+)?(?:type|write)\s+(.+)",
+            request,
+            re.I,
+        )
+    ):
+        value = note[1].removesuffix(".").strip()
+        value = _quoted(value) or value
+        if value and len(value) <= 1000 and not re.search(r"[\n\r]|\band then\b", value, re.I):
+            return Intent("notepad", text=value)
+        return None
     if match_open := re.fullmatch(r"open\s+(.+)", request, re.I):
         rest = match_open[1]
         quoted = _quoted(rest)
@@ -395,6 +407,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return ["press " + "+".join(intent.keys)]
     if k == "type":
         return ["type " + quote(intent.text)]
+    if k == "notepad":
+        return ['open "Notepad"', "press control+n", "type " + quote(intent.text)]
     if k == "open":
         if error := link_error(intent.text):
             raise InstantError(error)

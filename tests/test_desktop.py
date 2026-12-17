@@ -13,6 +13,13 @@ from skyfall.desktop.session import DEMO, Session, dictate
 from skyfall.types import DisplayGeometry
 
 
+@pytest.fixture(autouse=True)
+def windows_host(monkeypatch):
+    from brain_host import as_brain_host
+
+    as_brain_host(monkeypatch, "windows")
+
+
 @pytest.mark.parametrize(
     "key,value",
     [
@@ -179,7 +186,7 @@ def test_selected_display_preview_through_provider(monkeypatch):
             session = Session(Config(), "ollama:local-test", "describe this", 1, False, print)
             session.select_screen(displays.pick_display(1))
             assert await session.run() == 0
-            assert session.result.status in ("done", "asked")
+            assert session.result.status == "previewed"
             assert str(seen[0].url) == session.destination + "/v1/chat/completions"
             assert b"data:image/jpeg;base64," in seen[0].content
             assert b"describe this" in seen[0].content
@@ -268,7 +275,7 @@ def test_workspace_navigation_and_run(monkeypatch):
     monkeypatch.setattr(window.local_speech, "problem", lambda spec: None)
     monkeypatch.setattr(window, "find_spec", lambda _: True)
 
-    async def voice(*args):
+    async def voice(*args, **kwargs):
         return "hello"
 
     monkeypatch.setattr(window, "dictate", voice)

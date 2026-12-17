@@ -14,6 +14,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QLayout,
     QApplication,
+    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -33,7 +34,11 @@ from PySide6.QtWidgets import (
 from .. import cli
 from ..audio import local_speech
 from ..capture.displays import list_displays
-from ..config import load_config, split_spec
+from ..config import split_spec
+from ..safety.gate import TypedLine
+from . import native
+from .overlay import Approval, Overlay, Pill
+from .store import configuration as load_config, save_key, Store
 from ..redact import redact
 from .handsfree import drive
 from .session import DEMO, MODELS, VOICE_MODEL, Session, dictate
@@ -95,6 +100,8 @@ def row(parent, *widgets):
 class Worker(QThread):
     message = Signal(str)
     phase = Signal(str)
+    approval = Signal(object)
+    mark = Signal(object, object, object)
 
     def __init__(self, work):
         super().__init__()
@@ -246,6 +253,10 @@ class Workspace(Floating):
             None, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
         )
         self.setup_surface()
+        self.pill = Pill()
+        self.overlay = Overlay()
+        self.store = Store()
+        self.typed_line = TypedLine()
         self.indicator = Indicator(self.cancel)
         self.listening = Indicator(self.record, self)
         self.outer.addWidget(self.listening, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -273,6 +284,7 @@ class Workspace(Floating):
         self.build_controls()
         self.build_history()
         self.build_voice()
+        self.restore_history()
         self.panel.setFixedWidth(510)
         self.outer.addWidget(self.panel)
         self.panel.hide()
@@ -323,7 +335,8 @@ class Workspace(Floating):
             self.voice_status()
         if i == 0:
             self.refresh_displays()
-        self.pages.setFixedHeight(min([220, 286, 310][i], max(125, self.screen().availableGeometry().height() - 255)))
+            self.refresh_apps()
+        self.pages.setFixedHeight(min([376, 324, 345][i], max(125, self.screen().availableGeometry().height() - 255)))
         self.panel.show()
         self.result_box.hide()
         self.chip.setChecked(True)
@@ -462,7 +475,24 @@ class Workspace(Floating):
         self.model.setPlaceholderText("Model ID")
         self.mode = QComboBox()
         self.mode.setAccessibleName("Control mode")
-        self.mode.addItems(["Preview", "Drive"])
+        self.mode.addItems(["Preview", "Drive", "Background", "Guide"])
+        self.target = QComboBox()
+        self.target.setAccessibleName("App to share")
+        self.target.setMinimumContentsLength(12)
+        self.target.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.target.addItem("Entire display", None)
+        self.target.currentIndexChanged.connect(self.mode_changed)
+        self.decider = QComboBox()
+        self.decider.setAccessibleName("Decision model")
+        self.decider.addItems(["local", "structured", "openai", "jev", "nemotron"])
+        self.endpoint = QLineEdit()
+        self.endpoint.setPlaceholderText("OpenAI compatible endpoint URL")
+        self.endpoint.setAccessibleName("Custom endpoint")
+        self.secret = QLineEdit()
+        self.secret.setEchoMode(QLineEdit.EchoMode.Password)
+        self.secret.setPlaceholderText("API key in Credential Manager")
+        self.secret.setAccessibleName("API key")
+        self.key_notice = label("", "status")
         self.display = QComboBox()
         self.display.setAccessibleName("Screen to share")
         self.display.setMinimumContentsLength(8)
@@ -470,7 +500,17 @@ class Workspace(Floating):
         self.refresh_displays()
         row(pane, label("Model", "heading"), None, self.provider)
         pane.addWidget(self.model)
-        row(pane, self.mode, self.display, None, button("Done", self.fold, style="primary"))
+        pane.addWidget(self.endpoint)
+        row(pane, label("Share"), self.target, button("Refresh", self.refresh_apps, style="link"), None, self.display)
+        row(pane, label("Safety model"), None, self.decider)
+        row(
+            pane,
+            self.secret,
+            button("Save key", self.store_key),
+            button("Remove", lambda: self.store_key(clear=True), style="link"),
+        )
+        pane.addWidget(self.key_notice)
+        row(pane, self.mode, None, button("Done", self.fold, style="primary"))
         self.scope = label("")
         pane.addWidget(self.scope)
         self.shortcut_hint = label("Shift+Enter for a new line")
@@ -515,6 +555,45 @@ class Workspace(Floating):
         if not self.worker and self.log.toPlainText():
             self.state.setText("Previous activity")
 
+    def refresh_apps(self):
+        chosen = self.target.currentData()
+        try:
+            choices = native.apps()
+        except Exception:
+            choices = []
+        self.target.blockSignals(True)
+        self.target.clear()
+        self.target.addItem("Entire display", None)
+        for app in choices:
+            self.target.addItem(f"{app.name} · {app.pid}", app)
+        if chosen:
+            self.target.setCurrentIndex(next((i + 1 for i, v in enumerate(choices) if v == chosen), -1))
+            self.target.setPlaceholderText("Reselect app")
+        self.target.blockSignals(False)
+        self.mode_changed()
+
+    def current_config(self):
+        cfg = load_config()
+        if self.provider.currentText() == "OpenAI compatible" and self.endpoint.text().strip():
+            cfg.base_urls["openai-compatible"] = self.endpoint.text().strip()
+            if cfg.base_url("openai-compatible") != self.endpoint.text().strip().rstrip("/"):
+                raise ValueError("The configured environment endpoint takes precedence.")
+        return cfg
+
+    def store_key(self, *, clear=False):
+        try:
+            cfg = self.current_config()
+            vendor = split_spec(self.spec())[0]
+            if not clear and not self.secret.text().strip():
+                self.key_notice.setText("Enter an API key first.")
+                return
+            save_key(cfg, vendor, "" if clear else self.secret.text().strip())
+            self.key_notice.setText("Removed." if clear else "Saved to Windows Credential Manager.")
+        except Exception:
+            self.key_notice.setText("Check the provider, endpoint and Windows credentials.")
+        finally:
+            self.secret.clear()
+
     def refresh_displays(self):
         previous = self.display.currentData()
         had_selection = self.display.count() > 0
@@ -544,6 +623,9 @@ class Workspace(Floating):
         if not self._demo:
             self.draft = self.editor.toPlainText()
         self.previous = self.provider.currentText()
+        self.secret.clear()
+        self.key_notice.clear()
+        self.endpoint.setVisible(self.previous == "OpenAI compatible")
         spec = self.models[self.previous]
         self._demo = spec == DEMO
         self.log.clear()
@@ -565,6 +647,10 @@ class Workspace(Floating):
     def mode_changed(self):
         if self._demo:
             tip, action = "Scripted example. No screen capture, network requests or real clicks.", "Run demo"
+        elif self.mode.currentIndex() == 2:
+            tip, action = "Share a single app. Only its supported controls receive input.", "Review background"
+        elif self.mode.currentIndex() == 3:
+            tip, action = "Show instructions on the screen without sending input.", "Show guide"
         elif self.mode.currentIndex():
             tip, action = (
                 "Shares the entire selected display and can control your PC. Press Esc twice to stop.",
@@ -575,6 +661,8 @@ class Workspace(Floating):
                 "Shares the entire selected display with your model. No mouse or keyboard input.",
                 "Preview task",
             )
+        if self.target.currentData() and self.mode.currentIndex() == 0:
+            tip = "Share the selected app and preview the plan without posting input."
         self.scope.setText(tip)
         self.go.setToolTip(action + " (Enter)")
         self.go.setAccessibleName(action)
@@ -599,7 +687,9 @@ class Workspace(Floating):
     def build_history(self):
         pane = self.page()
         row(pane, label("History", "title"), None, button("Clear history", self.clear))
-        pane.addWidget(label("Last 20 tasks in this session. Reusing a task opens a draft in Preview."))
+        self.remember = QCheckBox("Remember up to 20 tasks on this Windows account")
+        pane.addWidget(self.remember)
+        self.remember.toggled.connect(self.toggle_history)
         self.history = QComboBox()
         self.history.setAccessibleName("Recent tasks")
         self.history.setMinimumContentsLength(15)
@@ -620,7 +710,31 @@ class Workspace(Floating):
         self.details.setPlainText(self.records[index][2] if index >= 0 else "")
         self.reuse.setEnabled(index >= 0)
 
+    def restore_history(self):
+        import sys
+
+        if sys.platform != "win32" or QApplication.platformName() != "windows":
+            self.remember.setEnabled(False)
+            return
+        try:
+            if self.store.read("remember"):
+                self.remember.setChecked(True)
+                self.records = [tuple(item) for item in self.store.read("history")]
+                for name, task, _, _ in self.records:
+                    self.history.addItem(f"{name}  ·  {task[:65]}")
+        except Exception:
+            self.state.setText("Could not read saved tasks")
+
+    def toggle_history(self, enabled):
+        self.store.clear("remember")
+        if enabled:
+            self.store.add("remember", True)
+        else:
+            self.store.clear("history")
+
     def clear(self):
+        if self.remember.isChecked():
+            self.store.clear("history")
         self.records.clear()
         self.history.clear()
         self.details.clear()
@@ -645,7 +759,17 @@ class Workspace(Floating):
             )
         )
         pane.addSpacing(4)
-        pane.addWidget(label("Whisper Small", "heading"))
+        self.speech = QComboBox()
+        self.speech.setAccessibleName("Local speech model")
+        for title, spec in [
+            ("Whisper Small", VOICE_MODEL),
+            ("Whisper Turbo", "whisper:turbo"),
+            ("Parakeet v3", "parakeet:v3"),
+            ("Canary 180M Flash", "canary:180m-flash"),
+        ]:
+            self.speech.addItem(title, spec)
+        self.speech.currentIndexChanged.connect(self.voice_status)
+        pane.addWidget(self.speech)
         self.voice_info = label("")
         pane.addWidget(self.voice_info)
         self.install = button("Download model", self.install_voice, style="primary")
@@ -674,17 +798,20 @@ class Workspace(Floating):
         self.install.setEnabled(ready)
         if not ready:
             tip = "Use Python 3.12 or 3.13. Run this command in the Skyfall checkout, then restart the app."
-        elif local_speech.installed(VOICE_MODEL):
+        elif local_speech.installed(self.speech.currentData()):
             tip = "Ready. Ctrl+D dictates a draft. Ctrl+Shift+D starts Voice Drive. Say “stop” while listening or press Esc twice at any time."
         else:
-            tip = "Download about 250 MB from Hugging Face. Skyfall verifies each file before use."
+            size = sum(item[1] for item in local_speech.MODELS[self.speech.currentData()].files.values())
+            tip = f"Download {size / 1e6:.0f} MB from Hugging Face. Skyfall verifies each model file."
         self.voice_info.setText(tip)
-        self.install.setText("Dictate a draft" if ready and local_speech.installed(VOICE_MODEL) else "Download model")
+        self.install.setText(
+            "Dictate a draft" if ready and local_speech.installed(self.speech.currentData()) else "Download model"
+        )
 
     def install_voice(self):
         if self.worker:
             return
-        if local_speech.installed(VOICE_MODEL):
+        if local_speech.installed(self.speech.currentData()):
             self.fold()
             self.record()
             return
@@ -695,7 +822,8 @@ class Workspace(Floating):
             self.worker.message.emit(f"Downloading  {fraction:.0%}")
 
         self.voice_log.setText("Connecting…")
-        self.begin("install", lambda: local_speech.install(VOICE_MODEL, progress))
+        model = self.speech.currentData()
+        self.begin("install", lambda: local_speech.install(model, progress))
 
     def record(self):
         if self.worker:
@@ -706,7 +834,7 @@ class Workspace(Floating):
                 self.listening.status.setText("Transcribing…")
                 self.listening.stop.setEnabled(False)
             return
-        if local_speech.problem(VOICE_MODEL) or find_spec("sounddevice") is None:
+        if local_speech.problem(self.speech.currentData()) or find_spec("sounddevice") is None:
             self.show_page(2)
             return
         self.fold()
@@ -719,7 +847,11 @@ class Workspace(Floating):
         center = self.geometry().center().x()
         self.listening.stop.setEnabled(True)
         self.listening.show()
-        self.begin("voice", lambda: asyncio.run(dictate(self.finish, self.discard, load_config().stt_language)))
+        model = self.speech.currentData()
+        self.begin(
+            "voice",
+            lambda: asyncio.run(dictate(self.finish, self.discard, load_config().stt_language, voice_model=model)),
+        )
         self.dock(self.screen(), center)
 
     def start_drive(self):
@@ -727,10 +859,20 @@ class Workspace(Floating):
             return
         if self._demo:
             self.use_model()
-        if local_speech.problem(VOICE_MODEL) or find_spec("sounddevice") is None:
+        if local_speech.problem(self.speech.currentData()) or find_spec("sounddevice") is None:
             self.show_page(2)
             return
         self.submit(handsfree=True)
+
+    async def request_approval(self, text):
+        request = Approval(text)
+        self.worker.approval.emit(request)
+        try:
+            while not request.ready.is_set() and not self.session.stop.stopped:
+                await asyncio.sleep(0.05)
+            return request.allow and not self.session.stop.stopped
+        finally:
+            request.decide(False)
 
     def submit(self, *, handsfree=False):
         if self.worker or (handsfree and self._demo):
@@ -741,14 +883,33 @@ class Workspace(Floating):
             self.show_page(0)
             return
         try:
+            mode = "drive" if handsfree else ("dry-run", "drive", "background", "guide")[self.mode.currentIndex()]
+            target = None if self._demo else self.target.currentData()
+            if not self._demo and self.target.currentIndex() < 0:
+                raise ValueError("The selected app closed. Choose an app or the entire display again.")
+            if target and mode == "drive":
+                raise ValueError("Select Background for a single app or Entire display for Drive.")
+            decider = self.decider.currentText() if not self._demo else "local"
+            if decider == "structured":
+                decider += ":" + self.spec()
+            if decider == "openai":
+                decider = cli.DEFAULT_PING_MODELS["openai"]
             session = Session(
-                load_config(),
+                self.current_config(),
                 self.spec(),
                 "Voice Drive" if handsfree else self.editor.toPlainText(),
                 self.display.currentIndex() + 1,
-                handsfree or bool(self.mode.currentIndex()),
+                mode in ("drive", "background"),
                 self.activity,
+                mode=mode,
+                target=target,
+                decider=decider,
+                prompt=self.request_approval,
+                draw=lambda c, f: self.worker.mark.emit(c, f, session.screen),
+                typed_line=self.typed_line,
             )
+            session.voice_model = self.speech.currentData()
+            self.overlay.clear()
             if not session.demo:
                 screen = self.display.currentData()
                 if screen is None:
@@ -760,11 +921,15 @@ class Workspace(Floating):
                     if session.live
                     else "Preview never posts mouse or keyboard input."
                 )
+                if mode == "background":
+                    detail = "Background can operate controls inside the selected app. Press Esc twice to stop."
+                if mode == "guide":
+                    detail = "Guide draws on-screen instructions and never posts input."
                 box = QMessageBox(self)
                 box.setWindowTitle("Authorize Drive" if session.live else "Share your screen?")
                 box.setTextFormat(Qt.TextFormat.PlainText)
                 box.setText(
-                    f"Send your task and full frames of {self.display.currentText()} ({int(screen.width_pt)} × {int(screen.height_pt)}) to {session.destination} for {session.cfg.provider}?"
+                    f"Send your task and frames of {target.name if target else self.display.currentText()} ({int(screen.width_pt)} × {int(screen.height_pt)}) to {session.destination} for {session.cfg.provider}?"
                 )
                 if handsfree:
                     box.setWindowTitle("Start Voice Drive?")
@@ -777,10 +942,10 @@ class Workspace(Floating):
                         "Skyfall listens between tasks for up to 10 minutes, ending after 60 seconds of silence. "
                         "Press Esc twice or click Stop at any time. Protected steps stop the session."
                     )
-                box.setInformativeText(detail + " Skyfall will minimize during capture.")
+                box.setInformativeText(detail + f" Decision model · {decider}. Skyfall minimizes during capture.")
                 box.setStandardButtons(QMessageBox.StandardButton.Cancel)
                 allow = box.addButton(
-                    "Start Voice Drive" if handsfree else "Share and drive" if session.live else "Share and preview",
+                    "Start Voice Drive" if handsfree else "Share and " + self.mode.currentText().lower(),
                     QMessageBox.ButtonRole.AcceptRole,
                 )
                 box.setDefaultButton(QMessageBox.StandardButton.Cancel)
@@ -860,7 +1025,7 @@ class Workspace(Floating):
                 return
             elif line.startswith("say: "):
                 line = line[5:].strip('"')
-            elif line.startswith("result: done ") and self._demo:
+            elif line.startswith("result: done") and self._demo:
                 line = "Preview complete. Nothing was sent to your apps."
             if self.session and not self.session.demo and line.startswith(f"{self.step}."):
                 self.indicator.status.setText(f"{'Driving' if self.session.live else 'Previewing'} · Step {self.step}")
@@ -879,6 +1044,8 @@ class Workspace(Floating):
         self.worker = Worker(work)
         self.worker.message.connect(self.show_message)
         self.worker.phase.connect(self.show_phase)
+        self.worker.approval.connect(self.pill.show_request)
+        self.worker.mark.connect(self.overlay.add)
         self.worker.finished.connect(self.complete)
         for widget in [
             *self.nav,
@@ -915,6 +1082,11 @@ class Workspace(Floating):
 
     def save_task(self, task):
         self.records.insert(0, (self.previous, task, self.log.toPlainText(), self.session.cfg.provider))
+        if self.remember.isChecked() and not self._demo:
+            try:
+                self.store.add("history", self.records[0])
+            except Exception:
+                self.log.appendPlainText("Could not save encrypted history.")
         self.history.insertItem(0, f"{datetime.now():%H:%M}  ·  {self.previous}  ·  {task[:65]}")
         if len(self.records) > 20:
             self.records.pop()
@@ -935,6 +1107,7 @@ class Workspace(Floating):
         self.cancel_install.hide()
         for item in (self.chip, self.badge, self.demo_button, self.drive, self.hide_bar):
             item.setEnabled(True)
+        self.pill.finish(False)
         self.indicator.hide()
         self.indicator.stop.setEnabled(True)
         if self.operation == "voice":
@@ -1000,6 +1173,8 @@ class Workspace(Floating):
             self.cancel()
             event.ignore()
         else:
+            self.pill.close()
+            self.overlay.close()
             self.indicator.close()
             event.accept()
 

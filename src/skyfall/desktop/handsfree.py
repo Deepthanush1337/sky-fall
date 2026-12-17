@@ -8,12 +8,13 @@ import re
 
 from .. import instant
 from ..act.interrupt import UserInputMonitor
-from ..act.mapping import Mapping
+from ..audio.voice import VoicePipeline
+from ..decide.local import LocalDecider
 from ..audio import local_speech
 from ..audio.sources import mic_chunks
 from ..audio.utterance import clean_transcript, is_stop
 from ..audio.vad import EnergyVAD
-from .session import Session, VOICE_MODEL, transcribe
+from .session import Session, transcribe
 
 RATE = 16000
 IDLE_SECONDS = 60
@@ -44,26 +45,28 @@ class Navigation:
             return cls(intent)
         return None
 
-    async def stream(self, messages, *, images, max_tokens):
-        if not self.sent:
-            from ..capture.displays import cursor_position
 
-            frame = images[-1]
-            pointer = Mapping.for_frame(frame).to_shot(*cursor_position())
-            self.sent = True
-            for line in instant.plan(self.intent, frame.width, frame.height, pointer):
-                yield line + "\n"
-        yield 'done "Navigation command issued"\n'
-
-
-async def listen(stop, sources, phase):
+async def listen(stop, sources, phase, pipeline=None):
     """Close the microphone before inference. Never turn a cut-off utterance into a task."""
     vad = EnergyVAD(rate=RATE, hangover_ms=750, noise_escape_ms=950, max_utterance_s=MAX_PHRASE)
     phase("Listening")
     loop = asyncio.get_running_loop()
     idle = loop.time() + IDLE_SECONDS
     talking = False
-    async with aclosing(sources(RATE)) as chunks:
+    async with asyncio.TaskGroup() as group, aclosing(sources(RATE)) as chunks:
+        pending = None
+        preview_at = loop.time() + 1.2
+
+        async def preview(pcm):
+            try:
+                snippet = await pipeline.preview(pcm, RATE)
+                if snippet and not stop.stopped:
+                    from ..redact import redact
+
+                    phase(redact(snippet)[:36] + "…")
+            except Exception:
+                pass  # Partial recognition never controls dispatch.
+
         while not stop.stopped:
             if not talking and loop.time() >= idle:
                 stop.trigger("No speech for one minute.")
@@ -86,7 +89,12 @@ async def listen(stop, sources, phase):
                     if len(event.pcm) >= MAX_PHRASE * RATE * 2:
                         stop.trigger("Request too long. Try a shorter command.")
                         return None
+                    if pending:
+                        pending.cancel()
                     return event.pcm
+            if pipeline and talking and loop.time() >= preview_at and (pending is None or pending.done()):
+                preview_at = loop.time() + 1.2
+                pending = group.create_task(preview(vad.utterance()))
     return None
 
 
@@ -111,10 +119,11 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
         monitor.start()
         if monitor.error:
             raise RuntimeError(f"Voice Drive needs the emergency stop. {monitor.error}")
-        speech = transcriber or local_speech.LocalTranscription(VOICE_MODEL, session.cfg.stt_language)
+        speech = transcriber or local_speech.LocalTranscription(session.voice_model, session.cfg.stt_language)
+        pipeline = VoicePipeline(speech, LocalDecider(), act_threshold=0.5) if transcriber is None else None
         async with limit:
             while not stop.stopped:
-                pcm = await listen(stop, sources or mic_chunks, phase)
+                pcm = await listen(stop, sources or mic_chunks, phase, pipeline)
                 if not pcm or stop.stopped:
                     break
                 phase("Transcribing")
@@ -133,7 +142,6 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
                     break
                 session.task = text
                 session.result = None
-                session.navigation = Navigation.match(text)
                 session("voice request: " + text)
                 phase("Working")
                 code = await session.run()
@@ -141,12 +149,9 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
                     stop.stopped
                     or code
                     or not session.result
-                    or session.result.status not in ("done", "asked", "unverified")
+                    or session.result.status not in ("done", "asked", "issued")
                 ):
                     stop.trigger("Task interrupted. Check the activity before starting again.")
-                    break
-                if session.result.status == "unverified" and not session.navigation:
-                    stop.trigger("Check the last action before starting again.")
                     break
                 if session.result.status == "asked":
                     stop.trigger("Skyfall needs your input. See the question below.")
@@ -158,4 +163,3 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
     finally:
         monitor.stop()
         session.voice_monitor = None
-        session.navigation = None

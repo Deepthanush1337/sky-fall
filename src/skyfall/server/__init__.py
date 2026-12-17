@@ -71,7 +71,8 @@ def _valid_nonce(nonce) -> bool:
 
 
 class Hub:
-    def __init__(self, cfg, owner_token=None):
+    def __init__(self, cfg, owner_token=None, *, owner_line=None):
+        self._owner_line = owner_line
         self.cfg = cfg
         self.sessions = set()
         # A session that proves this token in session.create is the app that
@@ -130,6 +131,8 @@ class Hub:
                 return
             s.owner = proof is not None
             s.owner_proof = proof
+            if s.owner and self._owner_line is not None:
+                s.typed_line = self._owner_line
             await s.create(first["data"])
             self.sessions.add(s)
             async for msg in ws:

@@ -1010,7 +1010,11 @@ class Session:
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
-            if intent is not None:
+            if (
+                intent is not None
+                and self.mode != "guide"
+                and (intent.kind != "notepad" or "windows.editor" in self.capabilities)
+            ):
                 return self.start_instant(text, intent, mode, decider, user=user)
         self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and

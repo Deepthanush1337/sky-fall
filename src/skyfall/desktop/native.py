@@ -1,0 +1,224 @@
+"""Windows client for the native skyfall-surface child and verified launches.
+
+The child only sees its inherited pipes. It has no Drive mode. Input outside
+a bound Background target belongs to the guarded foreground executor.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ctypes
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from typing import NamedTuple
+
+from ..act.focus import WindowsFrontApp
+from ..open_links import link_error
+
+
+class App(NamedTuple):
+    pid: int
+    born: int
+    name: str
+
+
+def surface_binary():
+    if sys.platform != "win32":
+        return None
+    base = Path(__file__).resolve()
+    for folder in (
+        Path(sys.executable).parent,
+        Path(sys.executable).parent.parent.parent / "bin",
+        base.parents[3] / ".tools",
+        base.parents[3] / "clients" / "target" / "release",
+    ):
+        candidate = folder / "skyfall-surface.exe"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def apps():
+    path = surface_binary()
+    if path is None:
+        return []
+    result = subprocess.run(
+        [str(path), "list"], capture_output=True, check=True, timeout=4, creationflags=subprocess.CREATE_NO_WINDOW
+    )
+    found = []
+    for record in result.stdout.decode().splitlines():
+        pid, born, name = record.split("\t", 2)
+        if int(pid) != os.getpid():
+            found.append(App(int(pid), int(born), name))
+    return sorted(found, key=lambda a: a.name.casefold())
+
+
+class Surface:
+    def __init__(self, process):
+        self.process = process
+        self.lock = asyncio.Lock()
+
+    @classmethod
+    async def start(cls, screen, target, background):
+        path = surface_binary()
+        if not path:
+            raise RuntimeError("Install the Skyfall Windows client to use app capture.")
+        if background and target is None:
+            raise ValueError("Background needs a selected app.")
+        args = [
+            str(path),
+            "background" if background else "preview",
+            *map(str, (screen.x, screen.y, screen.width_pt, screen.height_pt)),
+        ]
+        if target:
+            args.extend([str(target.pid), str(target.born)])
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdin=-1,
+            stdout=-1,
+            stderr=-1,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+            env={
+                k: v
+                for k, v in os.environ.items()
+                if k.upper() in ("SYSTEMROOT", "WINDIR", "USERPROFILE", "TEMP", "TMP", "LOCALAPPDATA")
+            },
+        )
+        return cls(proc)
+
+    async def exchange(self, event=None):
+        async with self.lock, asyncio.timeout(8):
+            raw = b"capture" if event is None else json.dumps(event, allow_nan=False).encode()
+            self.process.stdin.write(raw + b"\n")
+            await self.process.stdin.drain()
+            packets = []
+            read = self.process.stdout.readexactly
+            try:
+                while True:
+                    kind = (await read(1))[0]
+                    if kind == 0:
+                        return packets
+                    size = int.from_bytes(await read(4), "big")
+                    if kind not in (1, 2) or size > 16000000:
+                        raise ValueError("Invalid native frame")
+                    data = await read(size)
+                    packets.append(data if kind == 2 else json.loads(data))
+            except asyncio.IncompleteReadError:
+                error = (await self.process.stderr.read(512)).decode(errors="replace").strip()
+                raise RuntimeError(error or "The capture client stopped.") from None
+
+    async def close(self):
+        self.process.stdin.close()
+        try:
+            await asyncio.wait_for(self.process.wait(), 1)
+        except TimeoutError:
+            self.process.kill()
+            await self.process.wait()
+
+
+def process_path(pid):
+    from ctypes import wintypes as t
+
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    api.OpenProcess.restype = t.HANDLE
+    handle = api.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    try:
+        path = ctypes.create_unicode_buffer(32768)
+        size = t.DWORD(len(path))
+        if api.QueryFullProcessImageNameW(t.HANDLE(handle), 0, path, ctypes.byref(size)):
+            return Path(path.value)
+    finally:
+        api.CloseHandle(t.HANDLE(handle))
+    return None
+
+
+def foreground():
+    token = WindowsFrontApp().front_pid()
+    return token, process_path(token & 0xFFFFFFFF) if token else None
+
+
+def editor_text(token):
+    """Read only a focused Notepad editor. A missing or ambiguous control is unknown."""
+    from ctypes import wintypes as t
+    import win32gui
+    import win32process
+
+    if not token or token != WindowsFrontApp().front_pid():
+        return None
+    pid = token & 0xFFFFFFFF
+    image = process_path(pid)
+    if image is None or image.name.casefold() != "notepad.exe":
+        return None
+    editors = []
+
+    def inspect(hwnd, _):
+        if (
+            win32gui.IsWindowVisible(hwnd)
+            and win32process.GetWindowThreadProcessId(hwnd)[1] == pid
+            and win32gui.GetClassName(hwnd).casefold() in {"edit", "richeditd2dpt", "richedit50w"}
+        ):
+            editors.append(hwnd)
+
+    win32gui.EnumChildWindows(token >> 32, inspect, None)
+    if len(editors) != 1:
+        return None
+    field = editors[0]
+    buf = ctypes.create_unicode_buffer(2049)
+    copied = ctypes.c_size_t()
+    api = ctypes.windll.user32
+    if not api.SendMessageTimeoutW(t.HWND(field), 13, len(buf), ctypes.byref(buf), 2, 200, ctypes.byref(copied)):
+        return None
+    if copied.value >= len(buf) - 1 or WindowsFrontApp().front_pid() != token:
+        return None
+    return buf.value
+
+
+def launch_spec(name):
+    """Resolve only fixed trusted executable locations. No shell or PATH search."""
+    from urllib.parse import urlsplit
+    import win32api
+
+    key = name.strip().casefold().removesuffix(".exe")
+    system = Path(win32api.GetSystemDirectory())
+    known = {"notepad": "notepad.exe", "calculator": "calc.exe", "calc": "calc.exe", "paint": "mspaint.exe"}
+    if key in known:
+        return [str(system / known[key])], {
+            "calc.exe": {"calculatorapp.exe", "calc.exe", "applicationframehost.exe"}
+        }.get(known[key], {known[key]})
+    url = urlsplit(name)
+    if key in {"chrome", "google chrome", "googlechrome"} or (
+        url.scheme in {"https", "http"} and url.hostname and not link_error(name)
+    ):
+        for folder in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+            root = os.environ.get(folder)
+            if not root or not Path(root).is_absolute():
+                continue
+            path = Path(root) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            if path.is_file():
+                return [str(path), name if url.scheme else "about:blank"], {"chrome.exe"}
+        raise RuntimeError("Chrome is not installed in a standard location.")
+    raise RuntimeError("Cannot safely open that app directly. Use the Start menu.")
+
+
+async def launch(name, stop):
+    argv, expected = launch_spec(name)
+    if stop.stopped:
+        raise RuntimeError("Stopped before launch.")
+    subprocess.Popen(argv, close_fds=True, shell=False, cwd=str(Path(argv[0]).parent))
+    until = time.monotonic() + 7
+    while not stop.stopped and time.monotonic() < until:
+        await asyncio.sleep(0.08)
+        token, path = foreground()
+        if token and path and path.name.lower() in expected:
+            if path.name.lower() == "chrome.exe" and path.resolve() != Path(argv[0]).resolve():
+                continue
+            await asyncio.sleep(0.35)
+            if not stop.stopped and foreground()[0] == token:
+                return token, path.stem
+    raise RuntimeError("Could not verify the app in the foreground. No keys were sent.")
