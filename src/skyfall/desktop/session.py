@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import threading
 from collections.abc import Callable
 from dataclasses import replace
@@ -29,6 +30,7 @@ MODELS = {
     "OpenRouter": Config().provider,
     "OpenAI": cli.DEFAULT_PING_MODELS["openai"],
     "Anthropic": cli.DEFAULT_PING_MODELS["anthropic"],
+    **({"ChatGPT (Codex)": "chatgpt:"} if sys.platform != "win32" else {}),
 }
 
 
@@ -81,6 +83,7 @@ class Session:
         prompt=None,
         draw=None,
         typed_line=None,
+        privacy=None,
     ):
         from ..safety.gate import TypedLine
 
@@ -96,12 +99,16 @@ class Session:
         self.prompt = prompt
         self.draw = draw
         self.typed_line = typed_line or TypedLine()
+        self.privacy = dict(privacy or {})
         self.voice_model = VOICE_MODEL
         vendor, model = split_spec(provider)
         self.demo = provider == DEMO
         if self.demo and live:
             raise ValueError("The demo can only run in Preview.")
-        if not self.demo and (vendor not in {split_spec(s)[0] for s in MODELS.values()} - {"fake"} or not model):
+        if not self.demo and (
+            vendor not in {split_spec(s)[0] for s in MODELS.values()} - {"fake"}
+            or (not model and vendor not in {"chatgpt", "codex"})
+        ):
             raise ValueError("Choose a supported provider and enter a model name.")
         if not self.demo and not task.strip():
             raise ValueError("Enter a task or dictate a draft first.")
@@ -209,6 +216,8 @@ async def dictate(
 async def transcribe(model, pcm, rate):
     try:
         return await model.transcribe(pcm, rate)
+    except local_speech.LocalSpeechError as exc:
+        raise RuntimeError((redact(str(exc)) or "Speech failed. Check Voice setup.")[:160]) from None
     except (FileNotFoundError, ImportError):
         raise RuntimeError("Reinstall the model in Voice setup.") from None
     except (RuntimeError, OSError, ValueError):

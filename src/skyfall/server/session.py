@@ -1131,9 +1131,11 @@ class Session:
                         if result is None:
                             if self.guard_tripped() or self.stopping:
                                 raise ValueError("capture stopped")
-                            if "windows.editor" in self.capabilities:
+                            if "windows.editor" in self.capabilities and (
+                                scripted(self.cfg.provider) or not routines.has_key(self.cfg, self.cfg.provider)
+                            ):
                                 raise ValueError(
-                                    "Could not match the next routine control. Inspect the app before continuing."
+                                    "Could not match the next routine control. Inspect the app or configure a vision model before continuing."
                                 )
                             hint = routines.handoff(b, routine)
                             b = self.planning = self.brain(planning=True)

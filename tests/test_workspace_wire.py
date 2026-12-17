@@ -141,3 +141,116 @@ def test_secret_bound_to_endpoint():
     b = Config()
     b.base_urls = dict(b.base_urls, example="https://other.test")
     assert key_name(a, "example") != key_name(b, "example")
+
+
+def test_guide_mode_accepts_point_element_draw_and_note(monkeypatch):
+    from skyfall.desktop.native import parse_firewall
+    from skyfall.elements import parse_table
+
+    as_brain_host(monkeypatch, "windows")
+    drawn = []
+    s = Session(
+        Config(), "ollama:test", "guide me", 1, False, lambda _: None, mode="guide", draw=lambda c, f: drawn.append(c)
+    )
+    s.screen = DisplayGeometry(1, 0, 0, 1280, 720, 1)
+    c = wire.DesktopClient(s, None)
+    c.real = False
+    c.frames[1] = Frame(b"", 1280, 720, 0, 1, s.screen)
+    tbl = {
+        "table": "t_1",
+        "frame_seq": 1,
+        "frame": [1280, 720],
+        "elements": [{"n": 1, "role": "AXButton", "title": "Send", "x": 100, "y": 120, "w": 80, "h": 30}],
+    }
+    c.last_table = tbl
+    c.tables["t_1"] = tbl
+    for idx, (line, el) in enumerate(
+        [
+            ('point 200 200 "Click here"', None),
+            ('point #1 "Send it"', {"table": "t_1", "n": 1}),
+            ('box #1 "Target"', {"table": "t_1", "n": 1}),
+            ('note "Remember to check"', None),
+        ],
+        1,
+    ):
+        item = {"cmd_id": f"c_{idx}", "line": line, "mode": "guide", "frame_seq": 1}
+        if el:
+            item["element"] = el
+        res = asyncio.run(c.post(item))
+        assert res == {"via": "noop"}
+    assert [cmd.verb for cmd in drawn] == ["point_at", "el_point", "el_box"]
+    assert parse_table(tbl).get(1)["title"] == "Send"
+    assert parse_firewall("10,20,30,40", "Notes.exe, 1password", True) == {
+        "SKYFALL_NEVER_SHARE": "notes.exe,1password",
+        "SKYFALL_REDACT_RECTS": "10,20,30,40",
+        "SKYFALL_SCAN_TEXT": "1",
+    }
+    for bad in (("", "bad/app", False), ("10,20,0,40", "", False), ("10,20,30", "", False)):
+        with pytest.raises(ValueError):
+            parse_firewall(*bad)
+
+
+def test_local_speech_error_is_concise_and_ui_privacy_validates(monkeypatch):
+    from skyfall.audio.local_speech import LocalSpeechError
+    from skyfall.desktop.session import transcribe
+
+    class BrokenSTT:
+        async def transcribe(self, pcm, rate):
+            raise LocalSpeechError("Missing Whisper model sk-secret-value-1234567890" + "x" * 200)
+
+    with pytest.raises(RuntimeError) as exc:
+        asyncio.run(transcribe(BrokenSTT(), b"\x00\x01", 16000))
+    msg = str(exc.value)
+    assert "sk-secret" not in msg and len(msg) <= 160 and "Missing Whisper model" in msg
+
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from skyfall.desktop import window
+    from skyfall.desktop.overlay import Overlay
+    from skyfall.commands import parse_line
+    from skyfall.elements import parse_table
+
+    monkeypatch.setattr(window, "list_displays", lambda: [DisplayGeometry(1, 0, 0, 1280, 720, 1)])
+    app = window.QApplication.instance() or window.QApplication([])
+    bar = window.Workspace()
+    bar.never_share.setText("bad/path")
+    bar.save_privacy()
+    assert "expected executable names" in bar.privacy_notice.text()
+    bar.never_share.setText("keepassxc")
+    bar.redact_rects.setText("10,20,100,40")
+    bar.scan_secrets.setChecked(True)
+    bar.save_privacy()
+    assert bar.privacy_policy() == {
+        "SKYFALL_NEVER_SHARE": "keepassxc",
+        "SKYFALL_REDACT_RECTS": "10,20,100,40",
+        "SKYFALL_SCAN_TEXT": "1",
+    }
+
+    overlay = Overlay()
+    screen = DisplayGeometry(1, 0, 0, 1280, 720, 1)
+    f = Frame(b"", 1280, 720, 0, display=screen)
+    tbl = parse_table(
+        {
+            "table": "t_1",
+            "frame_seq": 1,
+            "frame": [1280, 720],
+            "elements": [{"n": 1, "role": "AXButton", "title": "Go", "x": 100, "y": 100, "w": 60, "h": 28}],
+        }
+    )
+    for line in [
+        'box #1 "El" @keepbox keep',
+        'point #1 "Click"',
+        "stroke 10 10 40 30 70 20",
+        "pen 50 50 10 10 15 0",
+        "marker 60 80 30 0",
+        'card 300 100 "Line 1\\nLine 2"',
+    ]:
+        overlay.add(parse_line(line, width=1280, height=720, elements=tbl), f, screen)
+    assert len(overlay.marks) == 6
+    overlay._expire()
+    assert len(overlay.marks) == 1 and overlay.marks[0][1].get("id") == "keepbox"
+    overlay.add(parse_line("erase @keepbox", width=1280, height=720), f, screen)
+    assert not overlay.marks
+    overlay.close()
+    bar.close()
+    app.processEvents()

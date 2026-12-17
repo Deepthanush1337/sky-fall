@@ -22,6 +22,7 @@ from ..act.executor import Executor
 from ..act.focus import WindowsFrontApp, bring_to_front
 from ..act.interrupt import UserInputMonitor
 from ..clock import SessionClock
+from ..elements import parse_table
 from ..commands import Command, MUTATING, parse_line
 from ..providers._http import aclose_all
 from ..server import Hub, OWNER_APP_ROLE, OWNER_BRAIN_ROLE, owner_proof, take_owner_token
@@ -57,6 +58,7 @@ class DesktopClient:
         self.confirming = False
         self.session_id = None
         self.last_table = None
+        self.tables = {}
         self.pending_check = False
         self.step_index = 0
 
@@ -105,12 +107,20 @@ class DesktopClient:
             raise RuntimeError("The local brain did not prove its identity. Nothing shared.")
         self.session_id = event["data"]["session"]
         if self.real and (s.target or native.surface_binary()):
-            self.surface = await native.Surface.start(screen, s.target, s.mode == "background")
+            self.surface = await native.Surface.start(
+                screen, s.target, s.mode == "background", privacy=getattr(s, "privacy", None)
+            )
             stack.push_async_callback(self.surface.close)
         if (
             self.real
             and not self.surface
-            and any(os.getenv(k) for k in ("SKYFALL_REDACT_RECTS", "SKYFALL_NEVER_SHARE", "SKYFALL_SCAN_TEXT"))
+            and (
+                any(
+                    getattr(s, "privacy", {}).get(k)
+                    for k in ("SKYFALL_REDACT_RECTS", "SKYFALL_NEVER_SHARE", "SKYFALL_SCAN_TEXT")
+                )
+                or any(os.getenv(k) for k in ("SKYFALL_REDACT_RECTS", "SKYFALL_NEVER_SHARE", "SKYFALL_SCAN_TEXT"))
+            )
         ):
             raise RuntimeError("Native privacy filters are unavailable. Sharing paused.")
         if s.target and not self.surface:
@@ -198,6 +208,11 @@ class DesktopClient:
         if table:
             if table.get("elements") is not None:
                 self.last_table = table
+                tid = table.get("table")
+                if tid is not None:
+                    self.tables[tid] = table
+                    if len(self.tables) > 40:
+                        self.tables.pop(next(iter(self.tables)))
             await self.send("ax.elements", **table)
 
     async def confirm(self, d):
@@ -236,7 +251,7 @@ class DesktopClient:
         verb = item["line"].split(maxsplit=1)[0]
         if not (self.real and self.s.live and verb in ("click", "press", "type", "focus")):
             return await self.post(item)
-        if self.s.recipe:
+        if self.s.recipe and self.s.controls and self.step_index < len(self.s.controls) and item.get("element"):
             from ..commands import element_name
 
             node = next(
@@ -298,14 +313,22 @@ class DesktopClient:
         s(f"cmd {item['cmd_id']}  {line}")
         if item.get("element") and s.mode == "background":
             return await self.background(item)
-        cmd = parse_line(line, width=frame.width, height=frame.height)
+        table = None
+        if item.get("element"):
+            tid = item["element"].get("table")
+            raw_table = self.tables.get(tid) or (
+                self.last_table if self.last_table and tid == self.last_table.get("table") else None
+            )
+            if raw_table is not None:
+                table = parse_table(raw_table)
+        cmd = parse_line(line, width=frame.width, height=frame.height, elements=table)
         if not isinstance(cmd, Command):
             raise ValueError("The command could not be parsed.")
-        if cmd.verb in draw.ALL_DRAW_VERBS:
+        if cmd.verb in draw.ALL_DRAW_VERBS or cmd.verb in ("point_at", "el_point"):
             if s.draw:
                 s.draw(cmd, frame)
             return {"via": "noop"}
-        if cmd.verb in ("done", "say", "task", "inspect", "wait"):
+        if cmd.verb in ("done", "say", "task", "note", "inspect", "wait"):
             if cmd.verb == "wait" and s.live:
                 await asyncio.sleep(min(cmd.args.get("ms", 0), 5000) / 1000)
             return {"via": "noop"}

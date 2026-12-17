@@ -18,9 +18,10 @@ def test_msi_restores_rustflags(tmp_path, original, outcome):
     script = tmp_path / SCRIPT
     script.parent.mkdir(parents=True)
     shutil.copyfile(Path(__file__).resolve().parents[1] / SCRIPT, script)
-    client = tmp_path / "clients/target/release/skyfall-windows.exe"
-    client.parent.mkdir(parents=True)
-    client.write_bytes(b"fixture")
+    for name in ("skyfall-windows.exe", "skyfall-surface.exe"):
+        client = tmp_path / "clients/target/release" / name
+        client.parent.mkdir(parents=True, exist_ok=True)
+        client.write_bytes(b"fixture")
     env = dict(os.environ, CARGO_OUTCOME=outcome)
     if original is None:
         env.pop("RUSTFLAGS", None)

@@ -9,7 +9,7 @@ import time
 import re
 
 from PySide6.QtCore import Qt, QTimer, QPointF, QRectF
-from PySide6.QtGui import QColor, QFont, QPainter, QPen, QTextDocument
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QTextDocument
 from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QLabel, QHBoxLayout
 
 from ..draw import strip_links
@@ -72,8 +72,10 @@ class Pill(QWidget):
         if not self.request:
             return
         self.adjustSize()
-        area = QApplication.primaryScreen().availableGeometry()
-        self.move(area.center().x() - self.width() // 2, area.top() + 120)
+        screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        x = max(area.left() + 8, min(area.center().x() - self.width() // 2, area.right() - self.width() - 8))
+        self.move(x, area.top() + 120)
         self.show()
         self.timer.start(150)
 
@@ -111,7 +113,50 @@ def project(a, frame, origin, scale):
     for k in ("w", "h", "r"):
         if k in a:
             out[k] = a[k] * (sy if k == "h" else sx)
+    if "points" in a:
+        out["points"] = [
+            ((d.x - origin[0]) / scale + px * sx, (d.y - origin[1]) / scale + py * sy) for px, py in a["points"]
+        ]
+    if "moves" in a:
+        out["moves"] = [(dx * sx, dy * sy) for dx, dy in a["moves"]]
     return out
+
+
+def _resolve_element(verb, args, frame):
+    el = args.get("element")
+    if not verb.startswith("el_") or not isinstance(el, dict):
+        return verb, args
+    base = "point_at" if verb == "el_point" else verb[3:]
+    out = {k: v for k, v in args.items() if k not in ("element", "el", "table")}
+    cx, cy = el["x"] + el["w"] / 2, el["y"] + el["h"] / 2
+    if base in ("box", "highlight", "ellipse"):
+        out.update(x=el["x"], y=el["y"], w=el["w"], h=el["h"])
+    elif base in ("circle", "step", "point_at"):
+        out.update(x=cx, y=cy, r=max(14, min(el["w"], el["h"]) // 2 + 4))
+    elif base == "arrow":
+        x1 = cx - 56 if cx >= 70 else min(frame.width - 1, cx + 56)
+        y1 = cy - 56 if cy >= 70 else min(frame.height - 1, cy + 56)
+        out.update(x1=max(0, x1), y1=max(0, y1), x2=cx, y2=cy)
+    elif base in ("label", "card", "answer"):
+        out.update(x=el["x"], y=min(frame.height - 20, el["y"] + el["h"] + 8))
+    return base, out
+
+
+def _intersects(args, rect):
+    x, y = args.get("x"), args.get("y")
+    if x is None or y is None:
+        x1, y1 = args.get("x1"), args.get("y1")
+        if x1 is None or y1 is None:
+            return False
+        x2, y2 = args.get("x2", x1), args.get("y2", y1)
+        return not (
+            max(x1, x2) < rect[0]
+            or min(x1, x2) > rect[0] + rect[2]
+            or max(y1, y2) < rect[1]
+            or min(y1, y2) > rect[1] + rect[3]
+        )
+    w, h = args.get("w", args.get("r", 20) * 2), args.get("h", args.get("r", 20) * 2)
+    return not (x + w < rect[0] or x > rect[0] + rect[2] or y + h < rect[1] or y > rect[1] + rect[3])
 
 
 class Overlay(QWidget):
@@ -122,12 +167,20 @@ class Overlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.marks = []
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self.clear)
+        self.timer.timeout.connect(self._expire)
 
     def clear(self):
         self.timer.stop()
         self.marks.clear()
         self.hide()
+
+    def _expire(self):
+        self.marks = [(v, a) for v, a in self.marks if a.get("keep")]
+        if not self.marks:
+            self.clear()
+        else:
+            self.timer.stop()
+            self.update()
 
     def add(self, command, frame, screen):
         if command.verb == "clear":
@@ -144,14 +197,30 @@ class Overlay(QWidget):
         if not output:
             return
         self.setGeometry(output.geometry())
-        args = project(command.args, frame, (screen.x, screen.y), output.devicePixelRatio())
-        self.marks = (self.marks + [(command.verb, args)])[-24:]
+        verb, resolved = _resolve_element(command.verb, command.args, frame)
+        args = project(resolved, frame, (screen.x, screen.y), output.devicePixelRatio())
+        if verb == "erase":
+            if mark_id := args.get("id"):
+                self.marks = [(v, a) for v, a in self.marks if a.get("id") != mark_id]
+            elif all(k in args for k in ("x", "y", "w", "h")):
+                box = (args["x"], args["y"], args["w"], args["h"])
+                self.marks = [(v, a) for v, a in self.marks if not _intersects(a, box)]
+            if not self.marks:
+                self.clear()
+            else:
+                self.update()
+            return
+        if mark_id := args.get("id"):
+            self.marks = [(v, a) for v, a in self.marks if a.get("id") != mark_id]
+        self.marks = (self.marks + [(verb, args)])[-24:]
         self.show()
         self.update()
-        self.timer.start(15000 if command.verb == "answer" else 7000)
+        if not args.get("keep"):
+            self.timer.start(15000 if verb == "answer" else 7000)
 
     def paintEvent(self, event):
         p = QPainter(self)
+        p.setClipRect(self.rect())
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setFont(QFont("Segoe UI", 11))
         for verb, a in self.marks:
@@ -160,18 +229,26 @@ class Overlay(QWidget):
             color = QColor(a.get("color", "#2679ff"))
             if not color.isValid():
                 color = QColor("#2679ff")
-            p.setPen(QPen(color, 3))
+            width = max(1, min(24, int(a.get("width", 14 if verb == "marker" else 3))))
+            p.setPen(QPen(color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             if verb in ("box", "highlight", "ellipse"):
                 rect = QRectF(x, y, a["w"], a["h"])
                 if verb == "ellipse":
                     p.drawEllipse(rect)
                 else:
                     p.drawRoundedRect(rect, 8, 8)
-            elif verb in ("circle", "step"):
+            elif verb in ("circle", "step", "point_at"):
                 r = a.get("r", 16)
                 if verb == "step":
                     p.setBrush(color)
+                elif verb == "point_at":
+                    fill = QColor(color)
+                    fill.setAlpha(45)
+                    p.setBrush(fill)
                 p.drawEllipse(QPointF(x, y), r, r)
+                if verb == "point_at":
+                    p.setBrush(color)
+                    p.drawEllipse(QPointF(x, y), 4, 4)
                 if verb == "step":
                     p.setPen(Qt.GlobalColor.white)
                     p.drawText(QRectF(x - r, y - r, 2 * r, 2 * r), Qt.AlignmentFlag.AlignCenter, str(a["n"]))
@@ -182,8 +259,31 @@ class Overlay(QWidget):
                     angle = atan2(end.y() - start.y(), end.x() - start.x())
                     for side in (-0.5, 0.5):
                         p.drawLine(end, end - QPointF(16 * cos(angle + side), 16 * sin(angle + side)))
-            if a.get("text"):
-                text = strip_links(str(a["text"]))
+            elif verb == "stroke" and a.get("points"):
+                pts = a["points"]
+                path = QPainterPath(QPointF(pts[0][0], pts[0][1]))
+                for px, py in pts[1:]:
+                    path.lineTo(px, py)
+                p.drawPath(path)
+            elif verb in ("pen", "marker") and a.get("moves"):
+                if verb == "marker":
+                    mark_color = QColor(color)
+                    mark_color.setAlpha(96)
+                    p.setPen(
+                        QPen(
+                            mark_color, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin
+                        )
+                    )
+                cx, cy = float(x), float(y)
+                path = QPainterPath(QPointF(cx, cy))
+                for dx, dy in a["moves"]:
+                    cx += dx
+                    cy += dy
+                    path.lineTo(cx, cy)
+                p.drawPath(path)
+            caption = a.get("text") or a.get("label")
+            if caption:
+                text = strip_links(str(caption))
                 doc = QTextDocument()
                 doc.setDefaultFont(p.font())
                 doc.setDefaultStyleSheet("body {color:#101a2c;}")

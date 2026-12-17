@@ -57,13 +57,45 @@ def apps():
     return sorted(found, key=lambda a: a.name.casefold())
 
 
+def parse_firewall(regions: str = "", apps: str = "", scan: bool = False) -> dict[str, str]:
+    """Validate client privacy firewall rules identically to clients/core/src/firewall.rs."""
+    out: dict[str, str] = {}
+    cleaned_apps: list[str] = []
+    if apps.strip():
+        for name in apps.split(","):
+            clean = name.strip().lower()
+            if not clean or "\\" in clean or "/" in clean:
+                raise ValueError("expected executable names")
+            cleaned_apps.append(clean)
+        out["SKYFALL_NEVER_SHARE"] = ",".join(cleaned_apps)
+    cleaned_rects: list[str] = []
+    if regions.strip():
+        for value in regions.split(";"):
+            parts = [s.strip() for s in value.split(",")]
+            if len(parts) != 4:
+                raise ValueError("invalid redact region")
+            try:
+                nums = [int(p) for p in parts]
+            except ValueError as exc:
+                raise ValueError("invalid redact region") from exc
+            if any(not -(2**31) <= n <= 2**31 - 1 for n in nums):
+                raise ValueError("invalid redact region")
+            if nums[2] <= 0 or nums[3] <= 0:
+                raise ValueError("invalid redact dimensions")
+            cleaned_rects.append(",".join(str(n) for n in nums))
+        out["SKYFALL_REDACT_RECTS"] = ";".join(cleaned_rects)
+    if scan:
+        out["SKYFALL_SCAN_TEXT"] = "1"
+    return out
+
+
 class Surface:
     def __init__(self, process):
         self.process = process
         self.lock = asyncio.Lock()
 
     @classmethod
-    async def start(cls, screen, target, background):
+    async def start(cls, screen, target, background, *, privacy=None):
         path = surface_binary()
         if not path:
             raise RuntimeError("Install the Skyfall Windows client to use app capture.")
@@ -76,28 +108,33 @@ class Surface:
         ]
         if target:
             args.extend([str(target.pid), str(target.born)])
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k.upper()
+            in (
+                "SYSTEMROOT",
+                "WINDIR",
+                "USERPROFILE",
+                "TEMP",
+                "TMP",
+                "LOCALAPPDATA",
+                "SKYFALL_REDACT_RECTS",
+                "SKYFALL_NEVER_SHARE",
+                "SKYFALL_SCAN_TEXT",
+            )
+        }
+        if privacy:
+            for k, v in privacy.items():
+                if v:
+                    env[k] = v
         proc = await asyncio.create_subprocess_exec(
             *args,
             stdin=-1,
             stdout=-1,
             stderr=-1,
             creationflags=subprocess.CREATE_NO_WINDOW,
-            env={
-                k: v
-                for k, v in os.environ.items()
-                if k.upper()
-                in (
-                    "SYSTEMROOT",
-                    "WINDIR",
-                    "USERPROFILE",
-                    "TEMP",
-                    "TMP",
-                    "LOCALAPPDATA",
-                    "SKYFALL_REDACT_RECTS",
-                    "SKYFALL_NEVER_SHARE",
-                    "SKYFALL_SCAN_TEXT",
-                )
-            },
+            env=env,
         )
         return cls(proc)
 

@@ -135,9 +135,10 @@ def test_the_windows_lock_matches_the_pins_with_pywin32_and_without_mac_packages
     lock = dmg.parse_lock(dmg.WINDOWS_LOCK.read_text())
     assert set(lock) == set(pins) and lock["pywin32"][0] == "312" and "setuptools" in lock
     assert not any(n.startswith("pyobjc") for n in lock)
-    assert {"onnxruntime", "onnx-asr", "shiboken6", "pyside6-essentials", "sounddevice"} <= lock.keys()
-    # The macOS lock is unchanged: pywin32 only applies on win32.
-    assert "pywin32" not in dmg.parse_lock(dmg.LOCK.read_text())
+    assert {"onnxruntime", "onnx-asr", "shiboken6", "pyside6-essentials", "sounddevice", "pyreadline3"} <= lock.keys()
+    # The macOS lock is unchanged: pywin32 and pyreadline3 only apply on win32.
+    mac_lock = dmg.parse_lock(dmg.LOCK.read_text())
+    assert "pywin32" not in mac_lock and "pyreadline3" not in mac_lock
     dmg.check_target_lock("macos")
 
 

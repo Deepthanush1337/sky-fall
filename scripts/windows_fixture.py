@@ -43,6 +43,58 @@ async def privacy(screen, app):
                 os.environ[key] = previous
 
 
+async def routine():
+    from unittest.mock import patch
+    from skyfall.config import Config
+    from skyfall.desktop import teach
+    from skyfall.desktop.session import Session
+    from skyfall.elements import parse_table
+    from skyfall.providers import _http
+
+    proc = subprocess.Popen(
+        [".tools/skyfall-fixture.exe", "--routine"], stdout=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW
+    )
+    try:
+        assert b"ready" in proc.stdout.readline()
+        app = next(a for a in native.apps() if a.pid == proc.pid)
+        screen = pick_display(1)
+        child = await native.Surface.start(screen, app, False)
+        try:
+            packets = await child.exchange()
+            data = packets[2]["data"]
+            table = parse_table(data)
+            r = teach.Recorder(app.name)
+
+            def center(role):
+                e = next(e for e in data["elements"] if e["role"] == role)
+                return e["x"] + e["w"] // 2, e["y"] + e["h"] // 2
+
+            r.click(table, *center("field"))
+            field = next(e for e in data["elements"] if e["role"] == "field")
+            field["value"] = "example"
+            r.observe(parse_table(data))
+            r.click(table, *center("button"))
+            entry = r.finish("Look up")
+            assert entry["plan"]["steps"][0]["action"] == "type"
+        finally:
+            await child.close()
+
+        for mode in ("dry-run", "background"):
+            s = Session(Config(), "ollama:local", "run Look up", 1, mode == "background", print, mode=mode, target=app)
+            s.recipe = teach.materialize(entry, "Hello")
+            s.controls = entry["controls"]
+            s.select_screen(screen)
+            with patch.object(_http, "client", side_effect=AssertionError("unexpected provider request")):
+                code = await s.run()
+            assert code == 0, mode
+        assert b"pressed name=Hello" in proc.stdout.readline()
+        print("Routine replay verified via Hub and native surface")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait()
+
+
 async def test():
     proc = subprocess.Popen(
         [".tools/skyfall-fixture.exe"], stdout=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW
@@ -103,3 +155,4 @@ async def test():
 
 if __name__ == "__main__":
     asyncio.run(test())
+    asyncio.run(routine())

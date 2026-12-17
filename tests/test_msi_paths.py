@@ -18,9 +18,10 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
     script = root / SCRIPT
     script.parent.mkdir(parents=True)
     shutil.copyfile(Path(__file__).resolve().parents[1] / SCRIPT, script)
-    exe = root / "clients/target/release/skyfall-windows.exe"
-    exe.parent.mkdir(parents=True)
-    exe.write_bytes(b"fixture")
+    for name in ("skyfall-windows.exe", "skyfall-surface.exe"):
+        exe = root / "clients/target/release" / name
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b"fixture")
     stage = script.parent / "out/stage"
     stage.mkdir(parents=True)
     stale = stage / "stale.txt"
@@ -52,4 +53,5 @@ def test_msi_uses_literal_checkout_paths(tmp_path, checkout):
         timeout=30,
     )
     assert not stale.exists()
-    assert (stage / "bin" / exe.name).read_bytes() == b"fixture"
+    for name in ("skyfall-windows.exe", "skyfall-surface.exe"):
+        assert (stage / "bin" / name).read_bytes() == b"fixture"

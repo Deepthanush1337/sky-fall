@@ -28,9 +28,14 @@ def _public_line(value: Any, limit: int) -> bool:
 def _search_field(el: dict) -> bool:
     # Unknown focus, a dialog, or a credential-like alias rules out recording
     # the whole task, including its request. Check again against the live field.
-    return SafetyGate.fast_field({**el, "role": "AXTextField"} if el.get("role") == "field" else el) and (
-        el["role"] == "AXSearchField" or "search" in element_name(el).casefold()
-    )
+    if el.get("role") == "field":
+        # Classic Win32 numeric control IDs are anchors, not field labels.
+        # Require a visible search label. The dispatched element and gate
+        # still receive every alias, including its ID.
+        el = {**el, "role": "AXTextField"}
+        if str(el.get("id", "")).isdecimal():
+            el.pop("id")
+    return SafetyGate.fast_field(el) and (el["role"] == "AXSearchField" or "search" in element_name(el).casefold())
 
 
 def _word(request: str, index: int | None) -> str:

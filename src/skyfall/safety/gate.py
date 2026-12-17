@@ -718,6 +718,8 @@ def ansi_c_strings(text: str, quotes: bool = True, cut: bool = True) -> str:
     sudo ls runs sudo ls, echo "$($'\x72'm -rf /)" runs rm). Without quotes,
     every $' starts one. With cut, a NUL drops the rest of its string.
     Linear: every character is read once."""
+    if "$'" not in text and '$"' not in text:
+        return text
     if quotes:
         return _bash_reading(text, cut)
     out: list[str] = []
@@ -805,13 +807,14 @@ def join_continuations(text: str) -> str:
 
 def normalize_for_deny(text: str) -> str:
     """Undo shell obfuscation for the deny check only; the typed text is unchanged."""
-    out = re.sub(r"\$\{IFS\}|\$IFS", " ", text)
+    out = re.sub(r"\$\{IFS\}|\$IFS", " ", text) if "$IFS" in text or "${IFS}" in text else text
     # A backslash before a line break continues the command on the next line.
     # The shell joins the two with nothing between them; this keeps a space,
     # and text_rules also checks the text joined the shell's way
     # (join_continuations), so "su\" Return "do ls" reads as "sudo ls" while
     # "sudo \" Return "ls" still reads as sudo.
-    out = re.sub(r"\\\r?\n", " ", out)
+    if "\\" in out:
+        out = re.sub(r"\\\r?\n", " ", out)
     # Quotes inside or around a bare word vanish in the shell: ba''sh,
     # b"a"sh, 'sh' and $'curl' run bash, sh and curl. $'...' is read as bash
     # reads it (ansi_c_strings): $'\x73h', $'\163h', $'sh' and $'\563h'
@@ -821,15 +824,23 @@ def normalize_for_deny(text: str) -> str:
     # reading it another way can only add a deny.
     # main's reading before #340 (ansi_c_strings_v1) comes first and as it
     # was, so this is never laxer than main.
-    readings = dict.fromkeys(
-        [ansi_c_strings_v1(out)]
-        + [ansi_c_strings(out, q, c) for q, c in ((True, True), (True, False), (False, True), (False, False))]
-    )
+    if "$'" not in out and '$"' not in out:
+        readings = (out,)
+    else:
+        readings = tuple(
+            dict.fromkeys(
+                [ansi_c_strings_v1(out)]
+                + [ansi_c_strings(out, q, c) for q, c in ((True, True), (True, False), (False, True), (False, False))]
+            )
+        )
     done = []
     for r in readings:
-        r = re.sub(r"""(['"])([\w./-]*)\1""", r"\2", r)
+        if "'" in r or '"' in r:
+            r = re.sub(r"""(['"])([\w./-]*)\1""", r"\2", r)
         # The shell drops a backslash before a letter or digit: s\udo runs sudo.
-        done.append(re.sub(r"\\(?=[A-Za-z0-9])", "", r))
+        if "\\" in r:
+            r = re.sub(r"\\(?=[A-Za-z0-9])", "", r)
+        done.append(r)
     return READINGS_SEP.join(dict.fromkeys(done))
 
 

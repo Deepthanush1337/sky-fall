@@ -57,6 +57,15 @@ mod app {
             WM_COMMAND
                 if (wparam.0 & 0xFFFF) as i32 == BUTTON_ID && ((wparam.0 >> 16) & 0xFFFF) as u32 == BN_CLICKED =>
             {
+                if std::env::args_os().any(|a| a == "--routine") {
+                    // SAFETY: only the fixture's own button, in this WM_COMMAND handler.
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowTextW(
+                            GetDlgItem(Some(hwnd), BUTTON_ID).unwrap_or_default(),
+                            w!("Found"),
+                        );
+                    }
+                }
                 println!("pressed name={}", text(hwnd, NAME_ID));
                 let _ = std::io::stdout().flush();
                 LRESULT(0)
@@ -134,7 +143,12 @@ mod app {
                 Some(instance.into()),
                 None,
             )?;
-            child(hwnd, w!("STATIC"), w!("Name"), 0, 100, [12, 16, 80, 20])?;
+            let label = if std::env::args_os().any(|a| a == "--routine") {
+                w!("Search")
+            } else {
+                w!("Name")
+            };
+            child(hwnd, w!("STATIC"), label, 0, 100, [12, 16, 80, 20])?;
             child(
                 hwnd,
                 w!("EDIT"),

@@ -11,21 +11,27 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/Windows-desktop-2756cf" alt="Windows desktop">
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14 or later">
+  <img src="https://img.shields.io/badge/Linux-X11%20%2F%20Wayland%20preview-4c566a" alt="Linux X11 and Wayland preview">
 </p>
 
 <p align="center"><b>Speak a task. See the plan.</b></p>
 
-Skyfall turns spoken or typed requests into desktop actions. Try a sample without sharing your screen, preview a task with a vision model, or authorize mouse and keyboard control. Start with [Windows](#windows-desktop), [macOS](#macos) or the [Linux preview](clients/README.md#linux-client).
+Skyfall turns spoken or typed requests into desktop actions across **Windows**, **macOS**, and **Linux**. Every OS client stays strictly separated from the Python brain over an authenticated local protocol ([`protocol/skyfall-protocol.v1.json`](protocol/skyfall-protocol.v1.json)), passing every action through a fail-closed safety gate (`Preview` / `Dry-run` by default, `Esc` twice within 1 s to release keys and stop, and explicit approval before sending, deleting, paying, or entering credentials).
 
-<p align="center"><img src="docs/assets/command-bar.png" width="542" alt="Skyfall’s floating bar on Windows."> <img src="docs/assets/listening.png" width="130" alt="The listening control with a stop button."></p>
+Start with [Windows](#windows-desktop), [macOS](#macos), or [Linux](#linux).
+
+<p align="center">
+  <img src="docs/assets/command-bar.png" width="542" alt="Skyfall floating command bar on Windows showing Preview mode, Gemini selector, dictation toggle, and submit button.">
+  <img src="docs/assets/listening.png" width="130" alt="Skyfall listening status orb with Stop button.">
+</p>
 
 ## Install
 
-Build from source. This repository has no published installers yet.
+Build from source or build platform installers from this repository (see [Build installers from source](#build-installers-from-source)). No signed releases are published on the Releases page yet.
 
 ### Windows desktop
 
-Use Git and Python 3.12 or 3.13. In PowerShell, run the following commands. Change `-3.12` to `-3.13` if needed.
+Requires Windows 10/11 and Python 3.12 or 3.13. In PowerShell:
 
 ```powershell
 git clone https://github.com/rushmanthnalluri/sky-fall
@@ -35,23 +41,23 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python -m skyfall desktop
 ```
 
-Next time, double-click **Skyfall.cmd**. For a smaller text-only installation, use `.[desktop]` in the pip command.
+After setup, double-click **`Skyfall.cmd`** to launch the floating bar (or install `.[desktop]` for text-only mode).
 
-The floating bar opens at the top of the screen. Drag the bar to a corner or back to the center. While Skyfall is running, **Ctrl+Space** shows or minimizes the idle bar. Click the Skyfall tray icon or launch **Skyfall.cmd** again to bring it back. If that shortcut is taken, Skyfall tries **Ctrl+Alt+Space**. Hover over the blue orb to see the assignment. Click the orb or the mode name to open controls, history and voice setup.
+- **Floating bar & shortcuts:** Toggle visibility from anywhere with **Ctrl+Space** (fallback **Ctrl+Alt+Space**), or click the tray icon. Click the blue orb or mode chip to open **Controls**, **History**, **Voice setup**, and **Privacy**.
+- **Dictation & Voice Drive:** Press **Ctrl+D** or **Ctrl+M** to dictate a local draft (**Esc** discards; dictation never types into another app). Click **Voice Drive** or press **Ctrl+Shift+D** for hands-free spoken tasks with **Listening** / **Stop** controls; Voice Drive ends on `"stop"`, clicking **Stop**, **Ctrl+Space**, **Esc twice**, 1 minute of silence, or 10 minutes total.
+- **Demo & providers:** Pick **Try demo** for an offline sample screen (no mic, no desktop capture). Switch to **Use my own task** under **Controls** to select a provider (`openai:`, `anthropic:`, `gemini:`, `openrouter:`, `deepseek:`, `ollama:`, `lmstudio:`, `vllm:`, `openai-compatible:`), decider, and display or app target. API keys saved in Controls stay in **Windows Credential Manager**.
+- **All four modes:**
+  - **Preview:** Plans actions on your selected display or app without posting input.
+  - **Background:** Acts inside one chosen app via UI Automation (`Invoke`, `Value`, `Toggle`, `SelectionItem`, `SetFocus`) without moving your pointer.
+  - **Drive:** Types and clicks like a person (`15 ms/char` paced `SendInput`, 1,000-character limit per line, per-character modifier/takeover/foreground guards, floating `Cancel` / `Now` confirmation pill with exact `(HWND, PID)` focus restoration, and instant `Esc` twice stop). Elevated windows remain protected by Windows UIPI.
+  - **Guide:** Draws click-through screen annotations (`box`, `circle`, `ellipse`, `arrow`, `step`, `label`, `point`) and markdown `answer` cards via a transparent overlay without acting.
+- **Single-app capture, Privacy Firewall & DPAPI routines:** Under **Share**, pick **Entire display** or a single running app powered by `skyfall-surface.exe` (`Windows.Graphics.Capture` + `IsPassword` UI Automation blackout before JPEG encoding). Under **Privacy**, configure **never-share apps**, **pinned redact regions**, and **local secret-pattern masking** (`sk-`, `ghp_`, `AIza`, `bearer`, card numbers). Under **History**, use **Record routine** to teach deterministic workflows replayed offline via UI Automation (DPAPI-encrypted in `~/.skyfall/workspace.sqlite`).
 
-1. Choose **Try demo** for an offline example with a synthetic display. The demo uses neither the microphone nor your desktop.
-2. Choose **Use my own task**, open **Preview** and select a provider, vision model ID and display. Run Ollama or LM Studio with a loaded model, or set the cloud provider's API key in your environment before starting Skyfall. The app shows the destination before sharing.
-3. Type a task, or open **Voice setup** to download the verified Whisper Small files (about 250 MB). Press **Ctrl+D** or **Ctrl+M** to start or finish local dictation, or **Esc** to discard it. The transcript goes into an editable draft. Dictation never types into another app.
-4. Press **Enter** to review sharing or **Shift+Enter** for a new line. **Preview** shares the request and selected display with the model. It posts no input. **Drive** requires a separate confirmation and plans again on the current screen. Its actions can differ from the preview. Press **Esc twice** to stop. Hooks may miss input in elevated apps. If a protected action needs approval, Skyfall stops so you can finish it yourself.
-5. For successive tasks without pressing Enter, click **Voice Drive** below the bar or press **Ctrl+Shift+D** in Skyfall. Review the display and model, then choose **Start Voice Drive** once. When you see **Listening**, say "scroll down" and pause for about a second. Wait for **Listening** to return before speaking again. Skyfall handles basic scrolling, zoom and tab switching locally. Other requests can send the transcript and screen to the displayed provider automatically.
-
-Nearby voices can trigger actions. Say "stop" while listening, click **Stop**, press **Ctrl+Space** during a task or press **Esc twice** to end Voice Drive. The session ends after one minute of silence or ten minutes total. Protected steps and questions return you to the bar.
-
-**Screen scope matters.** Model requests share the entire selected display, including other apps and sensitive fields. Close private windows first. The desktop app keeps its last 20 runs in memory and clears them on exit. The separate CLI writes local task and timing logs. The [Rust client](clients/windows/README.md) supports single-app capture and has its own build process.
+See [SECURITY.md](SECURITY.md), [clients/windows/README.md](clients/windows/README.md), and [docs/SMOKE_CHECKLIST.md](docs/SMOKE_CHECKLIST.md).
 
 ### macOS
 
-Use Apple silicon with macOS 14 or later, the Command Line Tools (`xcode-select --install`) and Python 3.12 or 3.13 or [uv](https://docs.astral.sh/uv/).
+Requires Apple silicon on macOS 14 or later, Xcode Command Line Tools (`xcode-select --install`), and Python 3.12 or 3.13 or [uv](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/rushmanthnalluri/sky-fall
@@ -60,243 +66,159 @@ make app
 open app/build/Skyfall.app
 ```
 
-Click the menu bar icon to toggle the floating Skyfall bar. Click the blue orb for controls and history. Press **⌘D** in the bar to start or finish speaking. The Mac app sends speech to the configured voice workflow. Hold the talk shortcut for push-to-talk from another app.
-
-The app starts its own brain. Onboarding asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: Skyfall plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
-
-To try the same demo from the command line, run `skyfall run --provider fake:demo --decider local --text hi`. If the demo's usual click falls outside the screenshot, it uses the center instead.
-
-Terminal only, no app:
+- **Menu-bar app & floating bar (`app/`):** Click the menu-bar icon to open the command bar, or hold push-to-talk (**⌃Space**, or **⌃⇧Space** with multiple keyboard layouts; **⌘D** inside the bar). Use `make app-stable` to reuse a local self-signed identity across rebuilds (`app/scripts/local-identity.sh`).
+- **Four modes & safety:** `Dry-run`, `Background` (Accessibility element actions or `CGEvent.postToPid`), `Drive` (explicit opt-in in Settings, `Cancel / Now` pill), and `Guide` (companion annotations, never acts). **Esc twice** within 1 second stops everything.
+- **Secure field masking (`SecureFieldMask`):** Holds frames fail-closed when Accessibility is missing or focus is unknown, and scans/blacks out password fields in native apps and Chromium/Chrome web content before JPEG encoding. Keys stay in the macOS login Keychain; logs write to `~/Library/Logs/Skyfall/brain.log`.
+- **Headless CLI & offline tests:**
 
 ```bash
-make demo                     # scripted dry run, no key needed
-make doctor                   # what is missing, and how to fix it, in plain words
+app/build/skyfall-client doctor
+app/build/skyfall-client connect --brain ws://127.0.0.1:8765 --mode background --target-app FixtureApp
+cd app && ./scripts/test.sh
 ```
 
-To test provider access, run `skyfall doctor --ping`. This sends a short text request to each
-supported provider with a key and may incur charges. It uses your configured model for a matching
-text provider and defaults for the others. To test just one model, use
-`skyfall doctor --ping --ping-spec gemini:YOUR_MODEL_ID`. A ping that returns no text within
-20 tokens is inconclusive about model access and appears as a failed check.
+> Note: macOS Swift builds, `FixtureApp` runs, and DMG packaging are verified on macOS CI runners. See [AUDIT.md](AUDIT.md).
+
+### Linux
+
+Skyfall includes a native Rust client (`skyfall-linux` in `clients/linux/`) supporting **X11** (`x11rb`: RandR, Composite + Damage paint checks, `_NET_WM_PID` + `/proc` binding, XTest, XInput2 raw `Esc` twice), **Wayland portals** (`ScreenCast`, `RemoteDesktop`, `GlobalShortcuts`, optional `--features pipewire`), and **AT-SPI** (`Background` actions via `Action`, `EditableText`, `Component.GrabFocus`, skipping password fields).
+
+```bash
+git clone https://github.com/rushmanthnalluri/sky-fall
+cd sky-fall
+python3 -m venv .venv
+.venv/bin/python -m pip install -e .
+.venv/bin/python -m skyfall serve --provider fake:demo --decider local
+```
+
+In a second terminal (simulated backend smoke test):
+
+```bash
+cargo run --locked --manifest-path clients/Cargo.toml -p skyfall-linux -- --fake --text "show me a dry run"
+```
+
+Headless clients support `dry-run` (default), `background`, and `guide` modes and refuse `drive`. Full X11/Wayland backend details and hardware test limits are documented in [clients/README.md#linux-client](clients/README.md#linux-client).
+
+### Build installers from source
+
+- **Windows MSI:** `make msi-windows` (or `.\scripts\build_windows.ps1`) packages the Qt workspace, `skyfall-windows.exe`, `skyfall-surface.exe`, hash-locked wheels (`scripts/brain-lock-windows.txt`), local-stt dependencies, and signed embeddable Python into `dist/Skyfall-windows-x64.msi`.
+- **macOS DMG:** `make dmg` (verified via `make dmg-check`) builds `dist/Skyfall.dmg` for Apple silicon.
+- **Linux AppImage:** `make appimage-linux` builds `dist/Skyfall-linux-x86_64.AppImage`.
+
+See [docs/SMOKE_CHECKLIST.md](docs/SMOKE_CHECKLIST.md) for pre-release hardware checks.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    S[Screen stream<br/>change-gated, timestamped] --> P
+    S[Screen stream<br/>change-gated, privacy-filtered] --> P
     V[Voice<br/>partial transcripts] --> D
     D{Decision model<br/>for me? done? risky?} --> P
     P[Planner model<br/>one command per line] -->|each line as it is written| G
     D --> G
-    G[Safety gate<br/>rules, risk, confirmation] --> E[Executor<br/>mouse and keyboard]
-    E --> M[Your Mac]
+    G[Safety gate + verifier<br/>rules, risk, checkpoints] --> E[OS client<br/>WGC/UIA, AX/Quartz, X11/Wayland]
+    E --> M[Your desktop<br/>Windows / macOS / Linux]
     M -->|fresh frames| S
     U[You: Esc twice,<br/>mouse or keyboard] -.->|stop or pause| E
 ```
 
+Every action flows from the brain over `ws://127.0.0.1:8765/v1/session` (authenticated with mutual owner HMAC when launched by a desktop workspace). On Windows, **closed-loop post-action verification** compares pre- and post-action focus, element text hashes, and cropped region pixels around mutating commands, stopping remaining streamed commands (`postcondition_failed`) if an action had no effect or focus drifted.
+
 ## Features
 
-- **Windows workspace.** Try Voice Drive, preview tasks, choose a display and model, dictate locally and reuse a previous request as a fresh draft. See [Windows desktop](#windows-desktop).
-- **Native macOS app.** A menu-bar app with push to talk (hold the talk shortcut, ⌃Space by default), an on-screen companion that shows where it is about to act, and four input modes: Dry-run, Background (works inside another app while your pointer stays put), Drive, and Guide (explains, points and draws, never acts). See [The macOS app](#the-macos-app).
-- **Spoken replies, off by default.** Answers are written on screen. Turn on Speak replies (Settings > Voice) and every reply is spoken as it arrives, on your Mac with no key and no network. An OpenAI voice is optional. The talk shortcut (⌃Space by default) or Esc stops it at once.
-- **Any model.** One `vendor:model` string picks the planner: OpenAI, Anthropic, Gemini, OpenRouter, Ollama, LM Studio, vLLM or any OpenAI-compatible server. Or your ChatGPT plan, with no API key, through the Codex CLI you already signed in with. No vendor SDKs; every adapter is a thin HTTP client.
-- **Continuous screen.** ScreenCaptureKit capture that only sends changed frames, downscaled and timestamped. Retina and multi-display aware. Hide any app from capture with `--exclude-app <bundle id>`.
-- **Voice in.** Live microphone or a WAV file. Partial transcripts are checked while you speak, and the agent starts as soon as the request is complete.
-- **Voice that stays on your Mac.** `--stt whisper-local` (Settings > Voice > "Voice stays on this Mac") turns speech into text on a local Whisper server on 127.0.0.1; other hosts, redirects and proxies are refused. See [Voice that stays on your Mac](#voice-that-stays-on-your-mac).
-- **Speak your language.** `--stt-language es` (or fr, de, pt-BR, ar, hi, zh, ja, ko, ru ...) goes to speech-to-text and tells the planner how to read you; commands stay English.
-- **Instant commands, no model.** "Scroll down", "next tab", "zoom in", "press cmd+t", "click", "type hello", "open Safari", and "again" or "a little more" after a scroll run in about a millisecond with no model call and no key, through the same safety gate and mode as everything else. Anything else goes to the model. See [Command grammar](#command-grammar).
-- **Commands run as they stream.** The planner writes one command per line (`click`, `type`, `press`, `drag`, `scroll`, ...) and each line runs the moment it is complete.
-- **Fast decision model.** Bounded questions (is this speech for me, is the step done, is this action risky, is the plan stale) go to a typed decision backend: OpenAI Decisions, structured output from any provider, TypeSafe, or an offline heuristic.
-- **Realtime and computer-use models.** OpenAI Realtime, Gemini Live and Gemini Computer Use are supported providers.
-- **Live mode (preview).** An always-on voice and screen session: one realtime model hears you, watches the screen and acts through tools while you talk. See [Live mode](#live-mode-preview).
-- **Six clocks.** Every action logs observation, transport, inference, dispatch, app response and feedback time to local JSONL. `skyfall replay` prints the table; `skyfall bench` measures capture and provider latency.
-- **MCP server.** `skyfall mcp` lets other agents (Claude Code, Codex, Cursor) watch the screen, start tasks and send commands through the same safety gate. See [Use it from other agents](#use-it-from-other-agents-mcp).
-- **Brain server.** `skyfall serve` runs the planner, decision model, safety gate and task list behind a local WebSocket. The macOS app streams frames and audio to it.
-- **Out of your way.** The app acts in Background mode by default and asks only before sending, deleting, paying or entering a password. Esc twice stops everything. The command line stays dry-run unless you pass `--live`. See [Safety](#safety).
+- **Cross-platform native workspaces & clients.** Rich Qt workspace on **Windows** (`Preview`, `Background`, `Drive`, `Guide`, `Privacy`, `History`, `Voice setup`), native SwiftUI menu-bar app on **macOS**, and Rust X11/Wayland/AT-SPI client on **Linux** over one strict schema ([`protocol/skyfall-protocol.v1.json`](protocol/skyfall-protocol.v1.json)).
+- **Client-side Privacy Firewall & password blackout.** Never-share app blocks, pinned redaction rectangles, and local sensitive-pattern masking (`sk-`, `ghp_`, `AIza`, `bearer`, card numbers) filter frames and accessibility trees locally before JPEG encoding—alongside `IsPassword` blackout on Windows (`skyfall-surface.exe`), `SecureFieldMask` (including Chromium web views) on macOS, and AT-SPI password skipping on Linux.
+- **Closed-loop verification & self-healing.** Checks target focus, element state, and local pixel changes after `click`, `type`, `press`, `el_press`, and `el_type`, halting remaining queued commands on unexpected drift.
+- **Teach-by-demonstration hybrid routines (Windows).** Record single-app workflows using semantic UI Automation control descriptors (no raw keystroke logging), replay deterministically with zero vision tokens, and escalate only on an unmatched step when a vision model is configured.
+- **Any model, any decider.** One `vendor:model` string selects OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, Ollama, LM Studio, vLLM, any OpenAI-compatible server, or your ChatGPT plan via Codex CLI (macOS/Linux).
+- **On-device speech & instant commands.** Built-in ONNX Runtime speech models (`parakeet:v3`, `canary:180m-flash`, `whisper:small`, `whisper:turbo`) plus loopback-only `whisper-local`. Common actions (`scroll`, `next tab`, `zoom in/out`, `open`, `again`) execute locally in ~1 ms without a model call.
+- **Live mode (preview) & MCP server.** Realtime multimodal streaming (`gemini-live:`, `openai-realtime:`) and local stdio/bearer-HTTP MCP server (`skyfall mcp`) exposing screen observation, planning, decisions, and gated actuation to external coding agents.
+- **Six clocks & deterministic safety parity.** `skyfall replay` and `skyfall bench` break down observation, transport, inference, dispatch, app response, and feedback timing. Shared rule and grammar fixtures keep Python and Rust crates (`clients/brain/{pycompat,gate,lines}`) byte-for-byte aligned.
 
 ## Command line
 
-`make app` (or `make brain-only` to skip the app) puts the `skyfall` command in `.venv`. To install by hand instead:
+Activate your virtual environment and verify your setup:
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"            # add ,voice for the microphone: ".[dev,voice]"
-```
+**Windows (PowerShell):**
 
-Grant Screen Recording, Accessibility and Input Monitoring to the terminal you run it from, then check your setup. `doctor` shows permissions, which API keys it can see (names only, never values), the selected model and whether its key is available (here, and in the app), and which models answer, then lists what to fix in plain words, with the exact System Settings page to open:
-
-```bash
+```powershell
+.\.venv\Scripts\Activate.ps1
 skyfall doctor
+skyfall run --dry-run --text "search for Jev in the browser" --provider gemini:gemini-3.1-flash-lite
 ```
 
-Dry run on your real screen. It prints the commands and the OS events they would cause, and injects nothing:
+**macOS / Linux (Bash):**
 
 ```bash
-export OPENROUTER_API_KEY=...       # and OPENAI_API_KEY for the decision model
+source .venv/bin/activate
+skyfall doctor                        # macOS also checks Screen Recording, Accessibility & Input Monitoring
 skyfall run --dry-run --text "search for Jev in the browser" \
   --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
 ```
 
-When the dry run looks right, go live. Skyfall asks you to confirm first. Press **Esc twice** within one second to stop everything; touching the mouse or keyboard pauses the agent.
+Dry-run prints the planned commands without injecting OS input. Pass `--live` to authorize execution (confirm first; **Esc twice** within 1 second releases held keys and stops; touching mouse or keyboard pauses the agent):
 
 ```bash
 skyfall run --live --text "search for Jev in the browser" \
   --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
-```
-
-Talk instead of typing:
-
-```bash
-skyfall run --voice --provider gemini:gemini-3.1-flash-lite           # microphone
+skyfall run --voice --provider gemini:gemini-3.1-flash-lite
 skyfall run --voice-file hello.wav --provider gemini:gemini-3.1-flash-lite
-skyfall run --voice-file hola.wav --stt whisper-local --stt-language es   # voice stays on this Mac (below)
-skyfall replay runs/                                                  # timing table of the last run
+skyfall replay runs/                  # timing table of the last run
 ```
 
-### Voice that stays on your Mac
+To test provider keys with a short text request, run `skyfall doctor --ping` (or `--ping-spec gemini:YOUR_MODEL_ID`).
 
-`--stt whisper-local` (in the app: Settings > Voice > "Voice stays on this Mac") turns speech into text on a Whisper server on this Mac. Skyfall sends the audio only to a literal loopback address (127.0.0.1 or ::1), never follows a redirect, ignores proxy settings for this call and sends no key. Live mode is refused while it is on, because Live streams the microphone to its model. The text of your request still goes to the model you picked. No model is bundled; install the server once (tested with whisper.cpp v1.9.5, commit `d1be6fde11ac6e0407606b4e42fe72d34add8037`):
+### Voice that stays on this computer
 
-```bash
-git clone --depth 1 --branch v1.9.5 https://github.com/ggml-org/whisper.cpp
-cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_SERVER=ON -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF
-cmake --build whisper.cpp/build -j 8 --target whisper-server
-curl -L --fail -o whisper.cpp/models/ggml-base.bin \
-  https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
-shasum -a 256 whisper.cpp/models/ggml-base.bin   # 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
-whisper.cpp/build/bin/whisper-server --host 127.0.0.1 --port 8178 \
-  --inference-path /v1/audio/transcriptions -l auto -m whisper.cpp/models/ggml-base.bin
-skyfall doctor --stt whisper-local --stt-language es   # does the local server answer?
-```
+Two local options keep audio off the network (both block Live mode while active, since Live streams audio to a remote realtime endpoint):
 
-Use a multilingual model (not `.en`) for other languages, and `-l auto` (the server's own default is English). Another port: `SKYFALL_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:PORT/v1`. `--stt-language` takes an ISO 639-1 code (`es`, `fr`, `de`, `pt-BR`, `ar`, `hi`, `zh`, `ja`, `ko`, `ru` ...).
+1. **Built-in on-device models (`onnx-asr`):**
 
-Per-app notes are instructions the model follows in one app only. They are sent with a request only while that app is the target app or in front, never for other apps, and they never turn confirmations off. Up to 10 apps, 5 notes each; stored in `~/.skyfall/app-notes.json`. In the app: Settings > Privacy > Notes for one app, which lists the apps that are running under the names your Mac gives them (so on a French Mac, Mail is Courrier). Set `app_notes = false` in the config to never send them:
+   ```bash
+   skyfall speech-model install parakeet:v3    # or whisper:small, canary:180m-flash, whisper:turbo
+   skyfall serve --stt parakeet:v3
+   ```
+
+   Files download from Hugging Face pinned by revision, byte size, and SHA-256. On Windows you can install and select them directly under **Voice setup** in the floating bar.
+
+2. **Loopback `whisper.cpp` server (`--stt whisper-local`):**
+   Skyfall sends audio only to literal loopback (`127.0.0.1` or `::1`), rejects redirects, ignores proxies, and sends no API key. Start `whisper-server` (tested with `whisper.cpp` v1.9.5) on port `8178` (or set `SKYFALL_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:PORT/v1`):
+
+   ```bash
+   git clone --depth 1 --branch v1.9.5 https://github.com/ggml-org/whisper.cpp
+   cmake -S whisper.cpp -B whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_SERVER=ON -DWHISPER_SDL2=OFF -DWHISPER_CURL=OFF
+   cmake --build whisper.cpp/build -j 8 --target whisper-server
+   curl -L --fail -o whisper.cpp/models/ggml-base.bin \
+     https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
+   whisper.cpp/build/bin/whisper-server --host 127.0.0.1 --port 8178 \
+     --inference-path /v1/audio/transcriptions -l auto -m whisper.cpp/models/ggml-base.bin
+   skyfall doctor --stt whisper-local --stt-language es
+   ```
+
+Per-app notes (`~/.skyfall/app-notes.json`) let you attach instructions sent only while a specific target app is active:
 
 ```bash
 skyfall notes add Mail "Sign emails with 'Best, Sam'"
-skyfall notes                                                         # list them
-skyfall notes remove Mail                                             # or: skyfall notes clear
+skyfall notes                           # list notes
+skyfall notes remove Mail               # or: skyfall notes clear
 ```
 
 ## Live mode (preview)
 
-Live mode keeps one realtime multimodal model connected: it hears you continuously, sees the screen as it changes (about one frame per second while you talk, fewer when idle) and acts through tool calls while you are still speaking. It is separate from the `--live` flag, which only turns off dry-run.
+Live mode connects a realtime multimodal model (`gemini-live:<model>` default, `openai-realtime:<model>`, or offline `fake:fixture`; `qwen:<model>` is CLI-only/experimental) that hears audio continuously and watches changed frames (~1/s while speaking):
 
-- **Tools.** `act` runs command lines, `find` resolves a described target from the target app's accessibility tree first and falls back to a grounding model, `check` asks the decision model whether something is done, `say` shows text in the speech bubble, and `task` hands longer multi-step work to the regular planner.
-- **Same safety.** Every action goes through the same gate as the rest of Skyfall: confirmation for sends, deletes, payments and credentials, the Dry-run, Background and Drive modes, and Esc twice. Raw coordinates are only accepted near something `find` returned.
-- **Privacy.** Live streams your voice and the whole screen to the Live model while it is on. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
-- **Providers.** `live_provider` in `skyfall.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
-
-Turn it on with **Live** under the blue orb, or headless with `app/build/skyfall-client connect --target-app FixtureApp --mode background --live`. `skyfall bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
-
-Live mode is a preview. Results with real models are still being measured, and the OpenAI Realtime backend has not been run against the live API yet.
-
-## The macOS app
-
-The screenshots below show the earlier Mac theme.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/skyfall-app-popover-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/skyfall-app-popover-light.png">
-    <img src="assets/skyfall-app-popover-light.png" alt="The Skyfall menu-bar popover: a field to ask Skyfall to do something with a Control-Space hint, the Dry-run, Background and Drive mode switch, and a running task, Search for Jev, with its finished steps, a Press Search step waiting 3 seconds, and a Stop button." width="360">
-  </picture>
-  <img src="assets/skyfall-app-onboarding-light.png" alt="Skyfall onboarding, step 4 of 6: Pick a model, with a provider menu, the model name, a field to paste the key into the Keychain, and a link to use the Demo model instead." width="440">
-</p>
-
-Skyfall for Mac is a menu-bar app in `app/` (Swift, macOS 14 or later). It captures the screen, streams it with your voice to the Skyfall brain, and runs the brain's commands. Build it with the Command Line Tools; Xcode is not needed.
-
-```bash
-make app                             # .venv brain + app/build/Skyfall.app, ad-hoc signed
-make app-debug                       # same with a faster debug build
-```
-
-Every ad-hoc build has a new signature, and macOS ties Screen Recording, Accessibility, Input Monitoring and Microphone to it, so after a rebuild those permissions quietly stop working (System Settings still shows them on, for the old build). If you rebuild often, use `make app-stable`: it creates a self-signed signing identity in its own keychain on the first run (`app/scripts/local-identity.sh`) and signs every later build with it, so the permissions you grant once are kept. The identity stays on your Mac and is not a Developer ID. Switching an existing install from ad-hoc to `make app-stable` needs one last round of granting.
-
-When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, as its environment: never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the command bar shows the problem. The brain's log is `~/Library/Logs/Skyfall/brain.log`.
-
-To run the brain yourself (another port, a remote machine, your own keys from the environment), start it first and the app uses it as is, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `skyfall serve`:
-
-```bash
-skyfall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
-```
-
-**Talk: hold ⌃Space** (Control and Space) from any app, and let go when you are done. The default is ⌃⇧Space (Control+Shift+Space) on a Mac with more than one keyboard layout, because macOS switches the input source on ⌃Space there. Or type in the floating bar. The shortcut is shown on the last onboarding screen, under the bar’s mode controls and in Settings > Shortcuts. Before you have a model key, try an instant command such as "scroll down" from the onboarding dry run.
-
-If short push-to-talk clips are transcribed in the wrong language, add an ISO 639-1 language code (such as `fr` for French or `zh` for Chinese) at the top level of the brain's `~/.config/skyfall/config.toml`:
-
-```toml
-stt_language = "fr"
-```
-
-Restart the brain for the change to take effect (quit and reopen the app if it starts the brain for you). For a brain you start yourself, you can also set `SKYFALL_STT_LANGUAGE=fr`. The code goes to speech-to-text (OpenAI, Groq, a compatible server, whisper-local or Gemini) and tells the planner how to read you; Live mode detects the language itself. Leave it unset or empty to keep automatic language detection.
-
-The on-device Canary model uses this setting for English (`en`), French (`fr`), German (`de`) and Spanish (`es`). With `auto` or another language, Canary keeps its usual language preference. On-device Parakeet and Whisper still detect the language themselves.
-
-**Permissions.** Onboarding walks you through each one and opens the right System Settings page.
-
-| Permission | Why |
-|---|---|
-| Screen Recording | frames for the model |
-| Accessibility | pressing buttons, focusing fields and inserting text; posting input; noticing when you touch the mouse or keyboard |
-| Microphone | push to talk, open only while the talk shortcut (⌃Space by default) is held |
-| Input Monitoring | only if macOS refuses the listen-only input tap without it |
-
-If screen capture cannot start, the overlay says why. Check Screen Recording for Skyfall under System Settings > Privacy & Security; after granting it, quit and reopen Skyfall, since macOS applies the permission only to a new launch. In Private mode, select an app and keep its window visible on the current desktop, then reconnect. Private mode never falls back to sharing your whole display.
-
-**Four modes.** Open the blue orb and pick one.
-
-| Mode | What it does | Your pointer | When you touch the mouse or keyboard |
-|---|---|---|---|
-| Dry-run | Plans the input and shows the companion at the target. Posts nothing. | untouched | the current command stops |
-| Background (app default) | Acts in the app it is working on through Accessibility (press, focus, insert text), else sends input to that app only. Another app can stay in front. | never moves | nothing: keep working in other apps |
-| Drive | Uses the real mouse and keyboard, like a person. Needs "Allow Drive mode" in Settings. | moves | you take over: the command stops and held keys and buttons are released |
-| Guide | Answers "how do I...?" out loud, then flies the companion to the right spot with a label and can circle, highlight or draw an arrow. Never clicks or types: the app refuses every acting command in this mode. | never moves | nothing: you are meant to follow along |
-
-In Drive and Dry-run, moving the mouse or typing can interrupt a request while the model is still planning. Use the confirmation prompt normally when Skyfall asks for approval.
-
-In every mode, **Esc twice** within one second stops everything. Actions that need your confirmation show a countdown pill with Cancel and Now:
-
-<p align="center">
-  <img src="assets/skyfall-app-confirm-light.png" alt="A confirmation pill over a Directory window: Press Search in 30 seconds, with Cancel and Now buttons, while the paused Skyfall companion waits on the Search button." width="600">
-</p>
-
-The companion shows what Skyfall is doing at a glance:
-
-<p align="center">
-  <img src="assets/skyfall-app-states-dark.png" alt="The Skyfall companion in seven states: Idle follows your cursor, Listening shows rings that follow your voice, Thinking shimmers, Working flies and leaves a trail, Paused is amber and still, Error shakes once with a plain message, Done has landed and verified.">
-</p>
-
-In Background mode, Skyfall checks that Cmd+A selected the entire text field before replacing its contents.
-
-Background mode is tested end to end against `FixtureApp`, a small test app in the package: Skyfall typed into its search field and pressed Search, the result label read back "Results for Jev" through Accessibility, and the frontmost app stayed the same.
-
-For scripts and CI there is a headless client with the same stack and no UI:
-
-```bash
-app/build/skyfall-client doctor           # permissions, displays, keyboard layout
-app/build/skyfall-client connect --brain ws://127.0.0.1:8765 --mode background --target-app FixtureApp
-```
-
-Swift tests run offline (no capture, no microphone, no posted input; one test starts the brain from `.venv` on a free local port when it exists):
-
-```bash
-cd app && ./scripts/test.sh                # use this rather than plain `swift test` with only the Command Line Tools
-```
+- **Tools & guardrails:** `act` (bounded line count, cancelled on denial), `find` (AX/UIA tree first, then grounding), `check`, `say`, and `task`, with a bounded 2 s reply timeout on `Stop`.
+- **Single-app isolation:** When capturing one app, accessibility lookups read that app only and non-target pixels are masked out; password fields remain excluded/blacked out.
 
 ## Use it from other agents (MCP)
 
-`skyfall mcp` serves MCP over stdio. For HTTP, set `SKYFALL_MCP_TOKEN` to a random secret generated with `openssl rand -hex 32`, start `skyfall mcp --http 127.0.0.1:8766`, and send `Authorization: Bearer <token>` on every request to `http://127.0.0.1:8766/mcp`. Put your provider keys in the environment the server starts in. If a client cannot find `skyfall`, use the full path from `command -v skyfall`.
-
-Claude Code:
+`skyfall mcp` serves MCP over stdio, or HTTP on loopback when `SKYFALL_MCP_TOKEN` (`openssl rand -hex 32`) is set (`skyfall mcp --http 127.0.0.1:8766`, Bearer token required).
 
 ```bash
 claude mcp add skyfall -- skyfall mcp
 ```
 
-Codex (`~/.codex/config.toml`):
+Codex (`~/.codex/config.toml`) and Cursor (`.cursor/mcp.json`):
 
 ```toml
 [mcp_servers.skyfall]
@@ -304,193 +226,136 @@ command = "skyfall"
 args = ["mcp"]
 ```
 
-Cursor (`.cursor/mcp.json`):
-
 ```json
 { "mcpServers": { "skyfall": { "command": "skyfall", "args": ["mcp"] } } }
 ```
 
-Tools:
-
-| Tool | What it does |
-|---|---|
-| `skyfall_observe` | Latest screen frame plus label, mode and tasks |
-| `skyfall_run_task` | Start a task (`text`, `mode`, optional `provider` and `decider`); returns a task id |
-| `skyfall_task_status`, `skyfall_tasks` | Follow one task or list them |
-| `skyfall_act` | Send command lines, validated and passed through the safety gate |
-| `skyfall_decide` | Ask the decision model typed questions about the current frame |
-| `skyfall_point` | Hand one mouse step (`Click the "Apply" button`) to the optional pointer lane |
-| `skyfall_stop` | Stop the planner and cancel pending commands |
-| `skyfall_set_mode` | Switch between `dry-run`, `background`, `drive` and `guide` while idle |
-
-Run `skyfall serve` with the app connected and the MCP server drives the app through the same brain. With no app connected, it captures the screen itself and runs in dry-run only.
+Exposed tools: `skyfall_observe`, `skyfall_run_task`, `skyfall_task_status`, `skyfall_tasks`, `skyfall_act`, `skyfall_decide`, `skyfall_point`, `skyfall_stop`, `skyfall_set_mode`. Start `skyfall serve` with your desktop client attached so MCP shares the live client session; without a client, `skyfall mcp` runs isolated `dry-run` only.
 
 ## Use any model
 
-| Provider string | Uses |
+| Provider string | Backend |
 |---|---|
 | `openai:<model>` | OpenAI Responses API, streamed |
 | `openai-realtime:<model>` | OpenAI Realtime over WebSocket |
 | `anthropic:<model>` | Anthropic Messages API, streamed |
 | `gemini:<model>` | Google Gemini, streamed |
-| `gemini-live:<model>` | Gemini Live API (audio and frames in) |
-| `gemini-computer-use:<model>` | Gemini Computer Use, actions converted to commands |
-| `openrouter:<model id>` | any model on OpenRouter, e.g. `openrouter:anthropic/claude-haiku-5.5` |
-| `deepseek:<model>` | DeepSeek Chat Completions, streamed with thinking off, e.g. `deepseek:deepseek-flash` (`deepseek-v4-pro` cannot read images) |
-| `ollama:<model>`, `lmstudio:<model>`, `vllm:<model>`, `openai-compatible:<model>` | local or self-hosted servers |
-| `chatgpt:` or `chatgpt:<model>` | your ChatGPT plan, no API key: runs the Codex CLI you installed and signed in with (`codex login`), locked down (no shell, apps, web search or MCP servers, read-only, ephemeral) to one tool that returns command lines. In the app: Settings > Models > Use my ChatGPT plan |
+| `gemini-live:<model>` | Gemini Live API (audio + frames) |
+| `gemini-computer-use:<model>` | Gemini Computer Use |
+| `openrouter:<model id>` | OpenRouter, e.g. `openrouter:anthropic/claude-haiku-5.5` |
+| `deepseek:<model>` | DeepSeek Chat Completions (`deepseek-v4-pro` is text-only) |
+| `ollama:<model>`, `lmstudio:<model>`, `vllm:<model>`, `openai-compatible:<model>` | Local or self-hosted endpoints |
+| `chatgpt:` / `chatgpt:<model>` | Codex CLI plan integration (macOS/Linux; locked down without shell/web/MCP; disabled on Windows due to POSIX ownership checks) |
 
-Decision models (`--decider`): `openai:gpt-6-luna` (OpenAI Decisions API), `structured:<provider string>` (JSON answers from any provider above), `jev` (TypeSafe), `jev:openrouter:typesafe/jev-1.14` (Jev through OpenRouter's Decisions API, same OpenRouter key as the planner), `nemotron` (NVIDIA Nemotron 3.5 Decision 8B on your own vLLM or SGLang server, no key, text only: frames are not sent, the safety gate keeps its offline check as a floor, a malformed or empty reply asks instead of running, and Live mode's `check` tool and MCP `decide` do not work; `SKYFALL_NEMOTRON_BASE_URL`, default `http://127.0.0.1:8000/v1`), `local` (offline heuristics, used when no key is set).
+**Decision backends (`--decider`):** `openai:gpt-6-luna`, `structured:<provider>`, `jev` / `jev:openrouter:typesafe/jev-1.14`, `nemotron` (local vLLM/SGLang via `SKYFALL_NEMOTRON_BASE_URL`, text-only fallback to offline floor on invalid reply), or `local` (offline heuristic).
 
-With `run --voice`, Skyfall keeps listening if speech-to-text fails or the decision model cannot tell whether you were addressing it. While waiting for the first request, it reports each kind of failure once and points you to `--stt` or `--decider`.
-
-With `run --voice-file`, the decision model checks whether you were addressing Skyfall. If the model gives no answer, Skyfall skips that utterance and keeps listening. When the file ends without an accepted request, the command exits with code 3 if transcription or a decision failed, or code 1 for silence or background speech alone.
-
-Speech-to-text (`--stt`) for push to talk: `openai:gpt-4o-mini-transcribe` by default, `deepseek:asr`, `gemini:<model>`, or on this computer, with no key (table below). `skyfall serve` and the app use `deepseek:asr` by themselves when DeepSeek is the model and no OpenAI key is set.
+**Local speech models (`--stt`):**
 
 | Model | Download | Notes |
 |---|---|---|
-| `parakeet:v3` | 670 MB | recommended, 25 European languages |
-| `canary:180m-flash` | 580 MB | English, French, German or Spanish, selected with `stt_language` or your system preference |
-| `whisper:small` | 250 MB | 99 languages, weaker on single words |
-| `whisper:turbo` | 1.1 GB | 99 languages, slow on Intel Macs |
+| `parakeet:v3` | 670 MB | Recommended; 25 European languages |
+| `canary:180m-flash` | 580 MB | English, French, German, or Spanish (`stt_language`) |
+| `whisper:small` | 250 MB | 99 languages; lighter footprint |
+| `whisper:turbo` | 1.1 GB | 99 languages; heavier CPU/GPU load |
 
-In the app, download and pick one in Settings > Voice. From the command line: `skyfall speech-model install parakeet:v3`, then `skyfall serve --stt parakeet:v3`. A Mac source install adds the speech engine when its Python is 3.12 or 3.13 (`make app`, or `pip install -e '.[local-stt]'`). Nothing installs Python packages later: Settings > Voice only downloads the model. While a model here is in use, your voice stays on this Mac and Live mode stays off. Files come from Hugging Face, pinned to a revision and checked by SHA-256; a copy already downloaded by Handy is reused. After that, transcription is offline. Parakeet and Canary are by NVIDIA (CC BY 4.0), Whisper by OpenAI; the ONNX files are by istupakov and onnx-community.
+Remove downloaded models anytime with `skyfall speech-model remove <model>`. Provider keys are read from environment variables (`.env.example`), Windows Credential Manager, or macOS Keychain and scrubbed from errors/logs.
 
-To remove a downloaded model, run `skyfall speech-model remove <model>`, for example `skyfall speech-model remove parakeet:v3`. If Windows says a file is in use, close the program using the model and retry. The command prints `missing` once the model folder is gone.
-
-Keys are read from environment variables (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, ...) at call time and never written to disk. Use another variable name with `--key-env anthropic=MY_CLAUDE_KEY`. See `.env.example`.
-
-Pointer lane (optional): with `SKYFALL_POINTER=dexter` and `SKYFALL_DEXTER_URL=ws://host:port/ws` pointing at a running Dexter-1 server, the planner can write `point "Click the \"Apply\" button"` and a small pointer model finds the target. The clicks, scrolls and drags it returns go through the same safety gate and modes. It only sees frames of the one app the client targets. On an M1 Pro (MLX) a step takes about 0.95 s; a 4090-class GPU is built for about 0.13 s. `skyfall doctor` checks the connection. The instruction text and the app's frames go to that server: for a remote one use `wss://` or an SSH tunnel and set `DEXTER_SERVER_KEY` (server) and `SKYFALL_DEXTER_KEY` (Skyfall); `ws://` to another host is refused unless `SKYFALL_DEXTER_ALLOW_CLEARTEXT=1`.
+**Optional pointer lane:** With `SKYFALL_POINTER=dexter` and `SKYFALL_DEXTER_URL=ws://...`, `point "Click \"Apply\""` delegates targeting on scoped app frames to a [Dexter-1](https://github.com/Steelman-Labs/dexter) server (requires `wss://` or SSH tunnel remotely unless `SKYFALL_DEXTER_ALLOW_CLEARTEXT=1`).
 
 ## Why it feels fast
 
-- **Continuous screen, not screenshot turns.** Frames stream in as the screen changes, so the planner always sees a recent picture without waiting for a capture step.
-- **Commands dispatched line by line.** The first click runs while the model is still writing the second line.
-- **Quick judgments on a decision model.** Yes/no and pick-one questions go to a model built for them instead of the planner. On one screenshot, five typed judgments took 736 ms on the OpenAI Decisions API versus 2,619 ms to first text on the Responses API (single run, not a benchmark).
-- **Risk checks overlap with streaming.** Each command is assessed as soon as its line arrives, so safety does not wait for the whole reply.
+- **Continuous screen stream:** Frames flow as pixels change instead of synchronous screenshot-per-turn stalls. On Windows 11 (`skyfall bench capture --display 1 -n 50`), `1280x720` MSS capture measured `47.3 ms` grab median and `2.7 ms` JPEG q70 encode (`72 KB`).
+- **Line-by-line streaming dispatch & safety overlap:** Action lines start executing and pass safety checks as soon as each newline streams in.
+- **Typed decision models & zero-token fast paths:** Quick yes/no checks use specialized decision backends, common commands run offline via `instant.py`, and recorded Windows routines replay directly via UIA.
 
-Measured from the end of speech to feedback, the first action and the first answer: [BENCHMARKS.md](BENCHMARKS.md). The benchmark runs offline with no model or network (`make bench-speed`), and the page is rendered from the committed raw runs.
+See [BENCHMARKS.md](BENCHMARKS.md) for offline reproducible end-of-speech latency measurements (`make bench-speed`).
 
 ## Skyfall compared
 
 | | Skyfall | OpenAI Skydive | HeyClicky |
 |---|---|---|---|
-| Open source | Yes, MIT | No | No (an old MIT snapshot exists) |
-| Models | Any: OpenAI, Anthropic, Gemini, OpenRouter, local | OpenAI only | Chosen by the vendor |
-| Platforms | Windows desktop, macOS and Linux client preview | macOS | macOS and Windows |
-| Price | Free, you pay your model usage | ChatGPT Pro, from $100 a month | Free tier, $20 and $100 plans |
+| Open source | Yes, MIT | No | No (archived snapshot only) |
+| Models | Any (OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, local/self-hosted) | OpenAI only | Vendor-selected |
+| Platforms | **Windows desktop**, **macOS**, and **Linux** (X11/Wayland preview) | macOS | macOS and Windows |
+| Price | Free; you pay your own model usage | ChatGPT Pro (from $100/mo) | Free tier, $20 and $100 plans |
 
-Details for other products as of December 2026.
+*Comparison details as of December 2026.*
 
 ## Command grammar
 
-```
+```text
 move X Y            click X Y [left|right|middle] [xN]     double X Y
 drag X1 Y1 X2 Y2    scroll X Y DX DY                        type "text"
 press KEY[+KEY]     hold KEY | release KEY                  wait MS
 hold mouse [left|right|middle] | release mouse
 inspect X Y W H     say "short spoken reply"                done "summary"
 task add "..." | task activate ID | task done ID | note "..."
-point "Click the \"Apply\" button"   (pointer lane, when configured)
-press #N            type #N "text"      focus #N             (accessibility element N)
-open "Safari"       open "Downloads"                        (open an app or a folder)
-open "https://example.com"   open "mailto:hello@example.com"  (Mac app, web page or mail draft)
-point X Y ["label"] | point #N ["label"]                     (Guide mode: show, never act)
-circle X Y R        arrow X1 Y1 X2 Y2   highlight X Y W H    clear   (ink on the overlay)
+point "Click the \"Apply\" button"                          (pointer lane, optional)
+press #N            type #N "text"      focus #N            (accessibility element N)
+open "Notepad"      open "Safari"       open "Downloads"    (app or folder)
+open "https://example.com"   open "mailto:hello@example.com"
+point X Y ["label"] | point #N ["label"]                    (Guide mode: show, never act)
+box/highlight/circle/ellipse/arrow/step/label/card/answer   (Guide annotations)
+erase [@ID | X Y W H] | clear
 ```
 
-**Instant commands.** These requests skip the model: the brain matches them first and sends the lines above through the same safety gate and mode.
+**Instant local commands (no model call):**
 
 | Say or type | Runs |
 |---|---|
-| scroll up / down [N], scroll down a bit | `scroll` at the pointer (push to talk) or the screen centre |
-| next tab, previous tab | `press control+tab`, `press control+shift+tab` |
-| zoom in, zoom out | `press cmd+=`, `press cmd+-` |
-| press cmd+t, press return | `press ...` |
-| click, double click, right click | at the pointer when you release the talk shortcut (⌃Space by default) |
-| type hello, type "see you at 5, ok" | `type "..."` (quote text that reads like a task) |
-| open Safari, open the Downloads folder | `open "..."`: Background opens without taking focus, Drive brings it forward, Dry-run only checks the name |
-| open example.com, open github.com/trending | The Mac app adds `https://` to a bare domain and opens it in the default browser. Private mode requires the shared browser. |
-| open mailto:hello@example.com?subject=Hello%20there | Start a draft in the default mail app. Only `subject` and `body` are supported. Private mode refuses mail drafts. |
-| again, a little more | repeats the last scroll (or half of it) within 15 seconds |
-
-On macOS, `open` can use an app's localized display name even when the Mac uses a different language. After trying filenames and running apps, Skyfall checks names and bundle identifiers in the usual Applications folders. A translated name never wins over another app's filename, bundle identifier or Info.plist name. If several installed apps match at the same level, nothing opens: use the exact filename or the bundle identifier. In Private mode, `open` still opens only the shared app, whichever of its names you use.
-
-Coordinates are screenshot pixels; the executor maps them to screen points. When the app limits itself to one target app, each turn also lists that app's accessibility elements as `#N`, and the model can act on an element by its number instead of guessing pixels. The app checks the element again right before acting and refuses if it changed.
-
-For models that use a 0–1000 grid, Guide scales each point of a pen or marker stroke to the screenshot. It clips the bounds of boxes, highlights, ellipses and eraser marks to the frame. If both ends of a line or arrow land on one pixel, Guide rejects it.
+| `scroll up / down [N]`, `scroll down a bit` | `scroll` at pointer or screen center |
+| `next tab`, `previous tab` | `press control+tab`, `press control+shift+tab` |
+| `zoom in`, `zoom out` | `press ctrl+=` / `ctrl+-` (Windows/Linux) or `cmd+=` / `cmd+-` (macOS) |
+| `find`, `reload`, `new tab`, `undo`, `go back/forward` | Browser/editor shortcuts (`ctrl+...` on Win/Linux, `cmd+...` on macOS) |
+| `press ctrl+t`, `press return` | `press ...` |
+| `click`, `double click`, `right click` | Click at pointer |
+| `type hello`, `open Notepad`, `open example.com` | Quoted text or verified app / normalized HTTPS URL through `SafetyGate` |
+| `Open Notepad and type Hello` (Windows) | Opens Notepad, starts a fresh blank tab, verifies empty editor, then types |
+| `again`, `a little more` | Repeats the last scroll (or half of it) within 15 seconds |
 
 ## What leaves your computer
 
-While Skyfall runs, it streams your screen to the model you pick, like other screen agents. The first time, one screen says so before any frame is sent: "Skyfall sends your screen, your voice and the text of the app you are using to <provider>, while it is running." You accept it once. While it is connected, the menu bar shows what goes where: "Screen → OpenAI" while it works for you, "Shared with OpenAI when you ask" while idle, and "OpenRouter (Google model)" when a router passes your request on.
+First-run disclosure confirms your active endpoint before any frame or audio is shared, and the workspace / menu bar continuously shows where frames go (`Entire display` vs single app, model provider, router).
 
-| What | Whole screen (default) | Private mode (one app) |
+| Scope | Whole screen | Single-app capture (`Share` / `Private`) |
 |---|---|---|
-| Screen frames | Every window on the display you use | That app's windows only, the rest black |
-| Voice | While you hold the talk shortcut (⌃Space by default), or always while Live is on | Same |
-| Accessibility text | The app being acted on; never password fields | That app only; never password fields |
+| Screen frames | Selected display minus any Privacy Firewall regions (`REDACT_RECTS`, `IsPassword`, `SecureFieldMask`) | Target app's windows only (others black/excluded) |
+| Voice | Dictation stays on-device when using `onnx-asr` or `whisper-local`; push-to-talk / Voice Drive sends only when cloud STT is selected | Same |
+| Accessibility text | Foreground/active target metadata; password fields and masked secret text excluded | Bound target process only; passwords excluded |
 
-| Who gets it | What | How often |
-|---|---|---|
-| Your model (OpenRouter, OpenAI, Anthropic, Google, DeepSeek) | Newest frame, task, accessibility text, your notes for the app in use | Once per planning turn |
-| Live model (Google by default, or OpenAI) | Voice and screen | While Live is on: about 1 frame a second while you talk |
-| DeepSeek, if it is your model, no OpenAI key is saved and no speech model on this Mac is selected | Push-to-talk audio | Per push to talk |
-| OpenAI, if its key is saved | Push-to-talk audio, unless a speech model on this Mac is selected; the action and frame for the safety check | Per push to talk; per click or typed text |
-
-A local model keeps it all on your Mac. Settings > Privacy switches between the whole screen and Private mode.
+Everything stays on your machine when using a local vision server (`ollama:`, `lmstudio:`, `vllm:`), local decider (`local` / `nemotron`), and local STT (`parakeet:v3`, `whisper:small`, `whisper-local`).
 
 ## Safety
 
-Skyfall acts for you and stays out of your way, and you can always stop it:
+- **Safe defaults:** CLI starts in `--dry-run`; Windows workspace defaults to `Preview`; headless Rust clients enforce `dry-run` and refuse `drive`.
+- **Confirmation before irreversible actions:** Sending messages/emails, deleting files, payments, closing/system shortcuts, and entering credentials always prompt (`Cancel` / `Now` floating pill or terminal prompt) with target window focus checks.
+- **Immediate kill switch & takeover stop:** Pressing **Esc twice** within 1 second releases held keys/buttons and halts execution; physical mouse or keyboard input interrupts `Drive` / `Dry-run`.
+- **Passwords & secrets protected:** Password fields (`IsPassword` UIA / macOS `SecureFieldMask` / Linux AT-SPI) and Privacy Firewall secrets (`sk-`, `ghp_`, `AIza`, `bearer`, cards, pinned rects, never-share apps) are withheld before JPEG encoding.
+- **Local-only telemetry & IPC:** Timing logs write locally to `runs/`; desktop history and routines encrypt via DPAPI (`~/.skyfall/workspace.sqlite`) on Windows; MCP HTTP binds only to `127.0.0.1` with a bearer token.
 
-- **Background by default in the app.** It acts in your apps while your pointer stays put. Dry-run (plans, posts nothing) and Drive (real mouse and keyboard, its own opt-in in Settings) are one click away. The command line stays dry-run unless you pass `--live` and confirm.
-- **Asks only before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first. Everything else runs without a prompt. Settings > Safety turns confirmations off entirely.
-- **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
-- **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.
-- **Passwords stay out.** Password and secure field values are never read or sent.
-- **No telemetry.** Timing logs stay on your machine under `runs/`. Frames go only to the model providers you choose; use a local model if that is not acceptable.
-- **MCP stays local.** HTTP binds to `127.0.0.1` and requires a bearer token. Anyone with the token can use the same brain and see screen images. Share it only with trusted clients.
-
-Report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
+Report security issues privately; see [SECURITY.md](SECURITY.md).
 
 ## FAQ
 
-**Do I need an API key?** Not to try it: the Demo model is scripted and runs offline, and a local model through Ollama needs no key. For real work, one OpenRouter key gives you most models; OpenAI, Anthropic and Gemini keys work directly.
+**Do I need an API key?**
+No. **Try demo** / `fake:demo` runs offline on synthetic screens, and local Ollama / LM Studio / vLLM endpoints run without cloud keys.
 
-**Where do my keys go?** The Mac app keeps them in your login Keychain and passes the ones the brain needs (your model's key, the Live model's key, and OpenAI's for voice) to the brain it starts, as environment variables of that one process. A brain you start yourself, and the command line, read your environment instead. Keys are never written to files or logs, and provider errors that echo a key back are scrubbed before they are shown or logged.
+**Where are my API keys stored?**
+In **Windows Credential Manager** (Windows workspace), **login Keychain** (macOS app), or your **process environment variables** (CLI / headless clients). Keys are never logged or saved to plaintext config files.
 
-**What leaves my Mac?** Your whole screen while Skyfall runs (or one app's windows in Private mode), your voice while you hold the talk shortcut (⌃Space by default) or while Live is on, and the text of the app you are using, sent to the providers you picked. See [What leaves your computer](#what-leaves-your-computer). There is no telemetry. Pick a local model if nothing should leave the machine.
+**Will Skyfall move my mouse unexpectedly?**
+Only in **Drive** mode, which requires explicit selection/consent and yields immediately when you touch the mouse/keyboard or press **Esc twice**. `Preview`/`Dry-run` and `Guide` never post input, and `Background` uses UI Automation / Accessibility without moving your pointer.
 
-**Will it take over my mouse?** Only in Drive mode, which you have to allow in Settings. Dry-run posts nothing, and Background acts in your apps while your pointer stays put. Esc twice stops everything in every mode.
+**Why does `chatgpt:` not appear on Windows?**
+Codex CLI provider checks rely on POSIX file ownership verification and are restricted to macOS and Linux (`src/skyfall/providers/chatgpt.py`).
 
-**What does `network (cache write failed)` mean in `skyfall models`?** The list is fresh, but Skyfall could not save it for offline use. Check that the `catalog` folder under your configured `data_dir` is writable, then retry with `--refresh`.
-
-**Do I need Xcode?** No. The Command Line Tools build and test everything.
-
-**The app says it cannot find its brain.** Run `make app` in the Skyfall folder (it records where the brain lives), then click Retry. `make doctor` explains anything else that is missing.
-
-**Windows or Linux?** Build the [Windows desktop app](#windows-desktop) or use the [Rust clients](clients/README.md). Linux support is a preview.
-
-<a id="intel-mac"></a>**Intel Mac?** Not supported in v0.2.0, and not tested. `Skyfall-macOS.dmg` is built for Apple silicon only. A source install (`make app`) stops at the `cryptography` package: since version 49 it ships no ready-made wheel for Intel Macs, so pip builds it, which needs a Rust toolchain and OpenSSL 3 (macOS only has LibreSSL). Skyfall does not pin an older `cryptography` because those versions have known security advisories. To try anyway, at your own risk: install Rust with [rustup](https://rustup.rs) and OpenSSL 3 (for example Homebrew's `openssl@3` formula), then run `export OPENSSL_DIR="$(brew --prefix openssl@3)"` and `make app` (the [cryptography install docs](https://cryptography.io/en/latest/installation/#building-cryptography-on-macos) have the details). Other parts may still not work on an Intel Mac.
-
-## Roadmap
-
-- Signed and notarized app downloads, so you do not need to build the app yourself.
-- MCP server: more tools and remote brains.
-- More providers and decision backends.
-- Published latency benchmarks across models.
+<a id="intel-mac"></a>**Are Intel Macs supported?**
+No — v0.2.0 targets Apple silicon only (`Skyfall-macOS.dmg`; newer `cryptography` wheels require building from source on Intel Mac with Rust + OpenSSL 3 and remain untested).
 
 ## Contributing
 
-Pull requests are welcome. Tests run offline with no network and no real input. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the rules that keep this safe to run on people's machines.
-
-```bash
-make test                     # Python tests, then Swift tests (CI runs the same on macOS)
-```
+Automated tests run offline with simulated capture/input (`make test` on macOS, `pytest` + `scripts/ci/gate.py` cross-platform, and `cargo test` in `clients/`). Real hardware checks (Windows WGC + UIA, macOS ScreenCaptureKit + SwiftUI, Linux X11/Wayland) are documented in [CONTRIBUTING.md](CONTRIBUTING.md), [docs/SMOKE_CHECKLIST.md](docs/SMOKE_CHECKLIST.md), and [AUDIT.md](AUDIT.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
-
-The optional pointer lane talks to [Dexter-1 0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) by Steelman Labs, whose model and [server code](https://github.com/Steelman-Labs/dexter) are licensed under Apache 2.0. Neither is bundled; you run the server yourself.
+MIT. See [LICENSE](LICENSE). The optional pointer lane integrates with Apache-2.0 [Dexter-1](https://github.com/Steelman-Labs/dexter) (not bundled).

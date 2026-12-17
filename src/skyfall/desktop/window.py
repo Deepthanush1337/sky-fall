@@ -8,7 +8,7 @@ from datetime import datetime
 from importlib.util import find_spec
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QAbstractNativeEventFilter, QRectF, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -173,15 +173,19 @@ class Floating(QWidget):
         if not self.isWindow():
             return
         painter = QPainter(self)
+        painter.setClipRect(self.rect())
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
+        bounds = QRectF(self.rect())
         for frame in self.findChildren(QFrame, options=Qt.FindChildOption.FindDirectChildrenOnly):
             radius = {"shell": 28, "panel": 20, "capsule": 16}.get(frame.objectName())
             if radius is None or frame.isHidden():
                 continue
             for d in range(10, 0, -1):
                 painter.setBrush(QColor(15, 25, 50, 11 - d))
-                painter.drawRoundedRect(frame.geometry().adjusted(-d, 3 - d, d, 3 + d), radius + d, radius + d)
+                rect = QRectF(frame.geometry().adjusted(-d, 3 - d, d, 3 + d)).intersected(bounds)
+                if not rect.isEmpty():
+                    painter.drawRoundedRect(rect, radius + d, radius + d)
         painter.end()
 
     def dock(self, screen=None, origin=None):
@@ -276,7 +280,7 @@ class Workspace(Floating):
         panel = QVBoxLayout(self.panel)
         panel.setContentsMargins(14, 12, 14, 14)
         panel.setSpacing(8)
-        for i, name in enumerate(["Controls", "History", "Voice setup"]):
+        for i, name in enumerate(["Controls", "History", "Voice setup", "Privacy"]):
             nav = button(name, lambda checked=False, i=i: self.show_page(i), style="nav")
             nav.setCheckable(True)
             self.nav.append(nav)
@@ -285,6 +289,7 @@ class Workspace(Floating):
         self.build_controls()
         self.build_history()
         self.build_voice()
+        self.build_privacy()
         self.restore_history()
         self.panel.setFixedWidth(510)
         self.outer.addWidget(self.panel)
@@ -337,7 +342,9 @@ class Workspace(Floating):
         if i == 0:
             self.refresh_displays()
             self.refresh_apps()
-        self.pages.setFixedHeight(min([376, 324, 345][i], max(125, self.screen().availableGeometry().height() - 255)))
+        self.pages.setFixedHeight(
+            min([376, 324, 345, 310][i], max(125, self.screen().availableGeometry().height() - 255))
+        )
         self.panel.show()
         self.result_box.hide()
         self.chip.setChecked(True)
@@ -792,6 +799,12 @@ class Workspace(Floating):
         try:
             for entry in self.store.read("routine"):
                 self.routine_list.addItem(entry["name"], entry)
+            saved_privacy = self.store.read("privacy")
+            if saved_privacy:
+                policy = saved_privacy[0]
+                self.never_share.setText(policy.get("apps", ""))
+                self.redact_rects.setText(policy.get("regions", ""))
+                self.scan_secrets.setChecked(bool(policy.get("scan", False)))
             if self.store.read("remember"):
                 self.remember.setChecked(True)
                 self.records = [tuple(item) for item in self.store.read("history")]
@@ -862,6 +875,72 @@ class Workspace(Floating):
         self.instructions.setFixedHeight(78)
         pane.addWidget(self.instructions)
         pane.addStretch()
+
+    def build_privacy(self):
+        pane = self.page()
+        pane.addWidget(label("Privacy firewall", "title"))
+        pane.addWidget(
+            label(
+                "Rules apply locally in the capture client before JPEG encoding. Sharing stops if an excluded app is visible."
+            )
+        )
+        pane.addWidget(label("Never-share apps (exe names, comma-separated)", "heading"))
+        self.never_share = QLineEdit()
+        self.never_share.setAccessibleName("Never-share apps")
+        self.never_share.setPlaceholderText("1password, keepassxc")
+        pane.addWidget(self.never_share)
+        pane.addWidget(label("Pinned redact regions (x,y,w,h;...)", "heading"))
+        self.redact_rects = QLineEdit()
+        self.redact_rects.setAccessibleName("Pinned redact regions")
+        self.redact_rects.setPlaceholderText("120,120,250,100")
+        pane.addWidget(self.redact_rects)
+        self.scan_secrets = QCheckBox("Mask sk-, ghp_, AIza, bearer tokens, and card numbers via UIA")
+        pane.addWidget(self.scan_secrets)
+        self.privacy_notice = label("", "status")
+        pane.addWidget(self.privacy_notice)
+        row(
+            pane,
+            button("Save rules", self.save_privacy, style="primary"),
+            button("Clear rules", lambda: self.save_privacy(clear=True), style="link"),
+            None,
+        )
+        pane.addStretch()
+
+    def privacy_policy(self):
+        return native.parse_firewall(
+            self.redact_rects.text(),
+            self.never_share.text(),
+            self.scan_secrets.isChecked(),
+        )
+
+    def save_privacy(self, *, clear=False):
+        import sys
+
+        if clear:
+            self.never_share.clear()
+            self.redact_rects.clear()
+            self.scan_secrets.setChecked(False)
+        try:
+            policy = self.privacy_policy()
+        except ValueError as exc:
+            self.privacy_notice.setText(str(exc))
+            return
+        if sys.platform == "win32" and QApplication.platformName() == "windows":
+            try:
+                self.store.clear("privacy")
+                if not clear and policy:
+                    self.store.add(
+                        "privacy",
+                        {
+                            "apps": self.never_share.text().strip(),
+                            "regions": self.redact_rects.text().strip(),
+                            "scan": self.scan_secrets.isChecked(),
+                        },
+                    )
+            except Exception:
+                self.privacy_notice.setText("Rules active for this session (could not save encrypted copy).")
+                return
+        self.privacy_notice.setText("Cleared." if clear else "Privacy firewall rules applied.")
 
     def voice_status(self):
         ready = (
@@ -969,6 +1048,7 @@ class Workspace(Floating):
                 decider += ":" + self.spec()
             if decider == "openai":
                 decider = cli.DEFAULT_PING_MODELS["openai"]
+            privacy = self.privacy_policy() if not self._demo else {}
             session = Session(
                 self.current_config(),
                 self.spec(),
@@ -982,6 +1062,7 @@ class Workspace(Floating):
                 prompt=self.request_approval,
                 draw=lambda c, f: self.worker.mark.emit(c, f, session.screen),
                 typed_line=self.typed_line,
+                privacy=privacy,
             )
             session.recipe, session.controls = recipe, controls
             session.voice_model = self.speech.currentData()
@@ -1029,7 +1110,11 @@ class Workspace(Floating):
                 if box.clickedButton() != allow:
                     return
                 self.indicator.status.setText(
-                    "Starting Voice Drive" if handsfree else "Driving" if session.live else "Previewing"
+                    "Starting Voice Drive"
+                    if handsfree
+                    else {"drive": "Driving", "background": "Background", "guide": "Guiding"}.get(
+                        session.mode, "Previewing"
+                    )
                 )
                 self.indicator.stop.setAccessibleName("Stop task")
                 self.indicator.stop.setToolTip("Stop task")
@@ -1104,7 +1189,14 @@ class Workspace(Floating):
             elif line.startswith("result: done") and self._demo:
                 line = "Preview complete. Nothing was sent to your apps."
             if self.session and not self.session.demo and line.startswith(f"{self.step}."):
-                self.indicator.status.setText(f"{'Driving' if self.session.live else 'Previewing'} · Step {self.step}")
+                label_mode = (
+                    "Voice Drive"
+                    if self.operation == "handsfree"
+                    else {"drive": "Driving", "background": "Background", "guide": "Guiding"}.get(
+                        self.session.mode, "Previewing"
+                    )
+                )
+                self.indicator.status.setText(f"{label_mode} · Step {self.step}")
                 self.indicator.dock(self.indicator.screen(), self.indicator.geometry().center().x())
             self.log.appendPlainText(line.strip())
 
@@ -1128,10 +1220,21 @@ class Workspace(Floating):
             self.provider,
             self.model,
             self.mode,
+            self.target,
+            self.decider,
+            self.endpoint,
+            self.secret,
+            self.speech,
             self.display,
             self.custom,
             self.install,
             self.editor,
+            self.teach_button,
+            self.routine_list,
+            self.reuse,
+            self.never_share,
+            self.redact_rects,
+            self.scan_secrets,
         ]:
             widget.setEnabled(False)
         self.mic.setEnabled(operation == "voice")
@@ -1175,8 +1278,28 @@ class Workspace(Floating):
         worker.wait()
         self.worker = None
         worker.deleteLater()
-        for widget in [*self.nav, self.provider, self.model, self.display, self.mic, self.custom, self.editor]:
+        for widget in [
+            *self.nav,
+            self.provider,
+            self.model,
+            self.mode,
+            self.target,
+            self.decider,
+            self.endpoint,
+            self.secret,
+            self.speech,
+            self.display,
+            self.custom,
+            self.editor,
+            self.mic,
+            self.teach_button,
+            self.routine_list,
+            self.never_share,
+            self.redact_rects,
+            self.scan_secrets,
+        ]:
             widget.setEnabled(True)
+        self.reuse.setEnabled(self.history.currentIndex() >= 0)
         self.mode.setEnabled(not self._demo)
         self.go.show()
         self.stop.hide()

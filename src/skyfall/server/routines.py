@@ -11,11 +11,17 @@ from ..commands import element_name, element_dialog
 from ..types import Message
 from ..clock import ActionTiming
 from ..tasks.routines import Routine
-from .dispatch import recoverable
+from .dispatch import recoverable, scripted
 
 
 def _key(name: str) -> str:
     return " ".join(name.split()).casefold()
+
+
+def has_key(cfg, spec: str) -> bool:
+    from ..cli import _vendor_has_key
+
+    return _vendor_has_key(cfg, spec)
 
 
 def catalog(data: dict) -> dict[str, Routine]:
@@ -105,9 +111,15 @@ async def _replay(brain, routine: Routine) -> RunResult | None:
             return None
         cmd = step.resolve(table, routine.request)
         if cmd is None and "windows.editor" in session.capabilities:
-            cmd = await locate(session.brain(planning=True).provider, step, frame, table, routine.request)
-            if session.guard_tripped() or session.stopping or brain.killswitch.stopped or brain.interrupted.is_set():
-                return RunResult("stopped")
+            if has_key(session.cfg, session.cfg.provider) and not scripted(session.cfg.provider):
+                cmd = await locate(session.brain(planning=True).provider, step, frame, table, routine.request)
+                if (
+                    session.guard_tripped()
+                    or session.stopping
+                    or brain.killswitch.stopped
+                    or brain.interrupted.is_set()
+                ):
+                    return RunResult("stopped")
         if cmd is None:
             return None
         brain.table = table

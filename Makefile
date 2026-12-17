@@ -13,6 +13,8 @@ help:
 	@echo "make demo        safe dry run in the terminal with the scripted demo model (no key)"
 	@echo "make brain       run the brain on ws://127.0.0.1:8765 (the app starts one by itself)"
 	@echo "make dmg         dist/Skyfall.dmg with the brain inside (scripts/build_dmg.sh)"
+	@echo "make msi-windows dist/Skyfall-windows-x64.msi with the Qt bar and brain (scripts/build_windows.ps1)"
+	@echo "make appimage-linux  dist/Skyfall-linux-x86_64.AppImage (clients/linux/packaging/build-appimage.sh)"
 	@echo "make dmg-check   mount it and prove the app runs its bundled brain (scripts/check_dmg.sh)"
 	@echo "make bench-speed end of speech to feedback, first action and written answer, offline (scripts/bench_speed.py)"
 	@echo "make bench-report  BENCHMARKS.md from the raw runs in benchmarks/ (scripts/bench_report.py)"
