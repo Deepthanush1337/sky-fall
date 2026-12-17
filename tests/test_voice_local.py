@@ -239,7 +239,7 @@ def test_cleartext_override_never_lets_local_stt_leave_the_mac(monkeypatch):
     with pytest.raises(LocalURLError, match="must listen on 127.0.0.1"):
         make_stt(cfg.stt, cfg)
     line, fix = voice_check(cfg)
-    assert line.endswith("language auto") and "REFUSED" in line and "not on this Mac" in fix
+    assert line.endswith("language auto") and "REFUSED" in line and "not on this computer" in fix
 
 
 def test_run_with_a_remote_local_stt_url_exits_with_a_plain_message(tmp_path, monkeypatch):
@@ -319,7 +319,7 @@ def test_local_transcription_says_what_to_do_when_no_server_runs(offline, monkey
     with pytest.raises(LocalSpeechError, match="No local Whisper server") as exc:
         asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
     assert str(exc.value) == "No local Whisper server. See Settings."
-    assert "the README section Voice that stays on your Mac" in exc.value.detail
+    assert "the README section Voice that stays on this computer" in exc.value.detail
     assert "Cannot transcribe" not in exc.value.detail
 
 
@@ -421,7 +421,7 @@ def test_gemini_transcription_names_the_language_in_its_prompt():
 def test_doctor_says_whether_the_local_server_answers(offline, whisper):
     cfg = Config(stt="whisper-local", stt_language="es")
     line, fix = voice_check(cfg)
-    assert "audio stays on this Mac" in line and f"answers at {whisper.url}" in line and "Spanish" in line
+    assert "audio stays on this computer" in line and f"answers at {whisper.url}" in line and "Spanish" in line
     assert fix is None
     assert [r["path"] for r in whisper.requests] == ["/v1/models"]  # a GET, no audio sent
 
@@ -446,7 +446,7 @@ def test_doctor_prints_the_voice_line(offline, whisper, capsys, monkeypatch):
     monkeypatch.setattr(cli, "agent_accounts_check", lambda: [])
     assert main(["doctor", "--stt", "whisper-local", "--stt-language", "es"]) == 0
     out = capsys.readouterr().out
-    assert "Voice (speech-to-text): whisper-local, audio stays on this Mac: answers at" in out
+    assert "Voice (speech-to-text): whisper-local, audio stays on this computer: answers at" in out
 
 
 def test_doctor_checks_on_device_stt_models(monkeypatch):
@@ -775,3 +775,33 @@ def test_cli_flags_exist():
         ["doctor", "--stt", "whisper-local"],
     ):
         assert build_parser().parse_args(argv).stt_language in {"es", "fr", None}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "not-a-url-private-sample",
+        "http://127.0.0.1:private-sample/v1",
+    ],
+)
+def test_invalid_local_speech_endpoint_is_never_echoed(url, monkeypatch):
+    monkeypatch.setenv("SKYFALL_WHISPER_LOCAL_BASE_URL", url)
+    cfg = Config(stt="whisper-local")
+    line, fix = voice_check(cfg)
+    assert "REFUSED" in line
+    assert "private-sample" not in line + fix + " ".join(serve_notes(cfg))
+
+
+def test_local_speech_query_follows_endpoint_and_stays_out_of_reports(offline, whisper, monkeypatch):
+    base = whisper.url + "/private-sample?token=secret-sample#fragment"
+    monkeypatch.setenv("SKYFALL_WHISPER_LOCAL_BASE_URL", base)
+    cfg = Config(stt="whisper-local")
+    line, fix = voice_check(cfg)
+    assert not fix
+    report = line + " ".join(serve_notes(cfg))
+    assert "private-sample" not in report and "secret-sample" not in report
+    asyncio.run(make_stt(cfg.stt, cfg).transcribe(b"\0\0" * 1600, 16000))
+    assert [r["path"] for r in whisper.requests] == [
+        "/v1/private-sample/models?token=secret-sample",
+        "/v1/private-sample/audio/transcriptions?token=secret-sample",
+    ]

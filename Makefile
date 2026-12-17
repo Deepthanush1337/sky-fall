@@ -41,8 +41,13 @@ brain-only:
 open:
 	open app/build/Skyfall.app
 
+# The app installer requires macOS. Linux only needs a Python environment.
 $(PY):
+ifeq ($(shell uname -s),Linux)
+	$(MAKE) venv
+else
 	scripts/install.sh --brain
+endif
 
 brain: $(PY)
 	$(CLI) serve
@@ -51,7 +56,7 @@ doctor: $(PY)
 	$(CLI) doctor
 
 demo: $(PY)
-	$(CLI) run --provider fake:demo --decider local --text "show me a dry run"
+	$(CLI) demo
 
 dmg:
 	scripts/build_dmg.sh

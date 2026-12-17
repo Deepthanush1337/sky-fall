@@ -77,6 +77,7 @@ def test_a_folder_other_users_can_read_is_reported_as_shared(tmp_path):
 def test_a_folder_that_cannot_be_written_is_reported(tmp_path, monkeypatch):
     locked = tmp_path / "data"
     locked.mkdir()
+
     def denied(**kwargs):
         raise PermissionError("folder locked")
 

@@ -18,6 +18,16 @@ from ..types import DisplayGeometry
 from .gate import downscale, fit_size
 
 
+class SampleScreen:
+    """A generated desktop for the scripted demo, including on headless hosts."""
+
+    name = "sample"
+    display = DisplayGeometry(1, 0, 0, 1280, 720, 1)
+
+    def grab(self, display, max_edge):
+        return downscale(Image.new("RGB", (1280, 720), "#173661"), max_edge)
+
+
 class CaptureError(RuntimeError):
     pass
 

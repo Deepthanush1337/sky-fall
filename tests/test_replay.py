@@ -85,3 +85,49 @@ def test_replay_error_with_unencodable_path(tmp_path):
         assert main(["replay", str(path)]) == 1
         message = buf.getvalue().decode("cp1252")
     assert r"\u4f60\u597d.jsonl" in message and "line 1" in message
+
+
+@pytest.mark.parametrize(
+    "record,field",
+    [
+        ({"type": "turn", "t": 1, "turn": 2}, "frame_seq"),
+        ({"type": "run_done", "t": True, "status": "done"}, "t"),
+        ({"type": "run_done", "t": 1}, "status"),
+        ({"type": "turn_done", "text": 42}, "text"),
+        ({"type": "timing", "turn": 1, "index": 1, "command": []}, "command"),
+        ({"type": "timing", "turn": 1, "index": 1, "command": "go", "frame_t": float("nan")}, "frame_t"),
+        ({"type": "timing", "turn": 1, "index": 1, "command": "go", "frame_t": 10**500}, "frame_t"),
+    ],
+)
+def test_replay_diagnoses_invalid_event_fields(tmp_path, capsys, record, field):
+    path = tmp_path / "private.jsonl"
+    path.write_text('\n{"type":"session"}\n' + json.dumps(record), encoding="utf-8")
+    assert main(["replay", "--summary", str(path)]) == 1
+    result = capsys.readouterr()
+    assert not result.out and "private" not in result.err
+    assert "line 3" in result.err and f"{record['type']}.{field}" in result.err
+
+
+def test_replay_summary_omits_content_and_counts_only_measured_intervals(tmp_path, capsys):
+    path = tmp_path / "private.jsonl"
+    events = [
+        {"type": "session", "provider": "private"},
+        {"type": "turn_done", "text": "private"},
+        {"type": "timing", "turn": 1, "index": 1, "command": "private", "frame_t": 0, "dispatched_t": 0.4},
+        {"type": "timing", "turn": 1, "index": 2, "command": "private", "frame_t": 1, "dispatched_t": 1.2},
+        {"type": "timing", "turn": 1, "index": 3, "command": "private"},
+        {"type": "run_done", "status": "private", "summary": "private", "t": 2},
+    ]
+    path.write_text("".join(json.dumps(event) + "\n" for event in events), encoding="utf-8")
+    assert main(["replay", "--summary", str(tmp_path)]) == 0
+    output = " ".join(capsys.readouterr().out.split())
+    assert "private" not in output and "Actions: 3" in output
+    assert "total 2 300.0" in output and "transport" not in output
+
+
+def test_replay_escapes_terminal_controls(tmp_path, capsys):
+    path = tmp_path / "control.jsonl"
+    path.write_text(json.dumps({"type": "turn_done", "text": "note\x1b[2J"}), encoding="utf-8")
+    assert main(["replay", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and r"note\x1b[2J" in out

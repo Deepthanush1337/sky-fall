@@ -1,4 +1,4 @@
-"""skyfall run | doctor | replay | bench | serve | mcp | update"""
+"""skyfall demo | run | doctor | replay | bench | serve | mcp | update"""
 
 from __future__ import annotations
 
@@ -74,7 +74,9 @@ def report_lines(text: str, first: str = "", rest: str | None = None) -> list[st
 
 
 def print_report(text: str, first: str = "", rest: str | None = None) -> None:
-    for line in report_lines(text, first, rest):
+    from .redact import redact
+
+    for line in report_lines(redact(text), first, rest):
         print(line)
 
 
@@ -276,7 +278,9 @@ def _perm_checks_macos() -> list[tuple[str, str, str]]:
 def _perm_checks() -> list[tuple[str, str, str]]:
     if sys.platform == "win32":
         return _perm_checks_windows()
-    return _perm_checks_macos()
+    if sys.platform == "darwin":
+        return _perm_checks_macos()
+    return []
 
 
 def _ping_specs(cfg: Config) -> list[str]:
@@ -294,6 +298,7 @@ def _ping_specs(cfg: Config) -> list[str]:
 async def _ping(spec: str, cfg: Config) -> tuple[bool, str]:
     from .providers import get_provider
     from .providers.base import Message
+    from .redact import redact
 
     try:
         p = get_provider(spec, cfg)
@@ -307,9 +312,9 @@ async def _ping(spec: str, cfg: Config) -> tuple[bool, str]:
         total = (time.perf_counter() - t0) * 1000
         if not text.strip():
             return False, "FAIL no text returned within the 20-token ping limit"
-        return True, f"ok  first token {first or 0:.0f} ms, total {total:.0f} ms, reply {text.strip()[:20]!r}"
+        return True, f"ok  first token {first or 0:.0f} ms, total {total:.0f} ms, reply {redact(text.strip())[:20]!r}"
     except Exception as exc:
-        return False, f"FAIL {type(exc).__name__}: {str(exc)[:160]}"
+        return False, f"FAIL {type(exc).__name__}: {redact(str(exc))[:160]}"
 
 
 def _is_loopback(url: str) -> bool:
@@ -573,20 +578,17 @@ def _model_fixes(
     app: tuple[str | None, bool | None],
 ) -> None:
     vendor, _ = split_spec(cfg.provider)
-    usable = bool(key_vendors) or bool(local_up)
+    usable = vendor == "fake" or bool(key_vendors) or bool(local_up)
+    demo_hint = "For an offline demo run skyfall demo (fake:demo)."
     if not usable and sys.platform == "win32":
-        fixes.append(
-            "No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. "
-            "For an offline demo run skyfall run --provider fake:demo --text hi"
-        )
+        fixes.append("No model is reachable. Set $env:OPENROUTER_API_KEY in PowerShell or start Ollama. " + demo_hint)
     elif not usable:
         fixes.append(
             "No model is reachable: no API key in the environment and no local server running. Pick one: "
             "export OPENROUTER_API_KEY=... (one key, many models), start Ollama (ollama serve), or "
             "use your ChatGPT plan: install the Codex CLI, run codex login, then --provider chatgpt:. "
-            "Using the app instead? Paste the key in Skyfall.app > Settings > Models; the app hands it "
-            "only to the brain it starts, not to this terminal. To try it with no model at all: "
-            "skyfall run --provider fake:demo --text hi"
+            + ("Or paste the key in Skyfall.app > Settings > Models. " if sys.platform == "darwin" else "")
+            + demo_hint
         )
     elif not _vendor_has_key(cfg, cfg.provider):
         # The key's vendor, not the spec's: claude:... and openai-responses:...
@@ -692,7 +694,10 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
         status = "ready" if issue is None else "not ready"
         return f"{cfg.stt}, audio stays on this device: {status}{lang}", issue
     if vendor != LOCAL_VENDOR:
-        where = "sent to " + (cfg.base_url(vendor) or vendor)
+        try:
+            where = "sent to " + (cfg.base_url(vendor) or vendor)
+        except ValueError as exc:
+            return f"{cfg.stt}, invalid endpoint", f"Check the speech-to-text URL: {exc}"
         key = _key_vendor(cfg.stt)
         missing = key is not None and cfg.api_key(key) is None
         line = f"{cfg.stt}, audio is {where}{lang}" + (" (key missing)" if missing else "")
@@ -700,22 +705,22 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
         if missing:
             fix = (
                 f"Voice uses {cfg.stt}, which needs {KEY_ENV_FOR.get(key, 'a ' + key + ' key')}. Set it, or keep "
-                "the voice on this Mac with a local Whisper server: --stt whisper-local (README: Voice that stays on your Mac)."
+                "audio local with --stt whisper-local (README: Voice that stays on this computer)."
             )
         return line, fix
     base = cfg.base_url_unchecked(LOCAL_VENDOR)
     status = asyncio.run((probe or probe_local)(base))
-    line = f"{cfg.stt}, audio stays on this Mac: {status}{lang}"
+    line = f"{cfg.stt}, audio stays on this computer: {status}{lang}"
     if status.startswith("answers"):
         return line, None
     if status.startswith("REFUSED"):
         return line, (
-            f"The local speech-to-text URL is not on this Mac ({base}). Set "
+            "The local speech endpoint is invalid, redirects or is not on this computer. Set "
             "SKYFALL_WHISPER_LOCAL_BASE_URL=http://127.0.0.1:8178/v1."
         )
     return line, (
-        f"Voice is set to stay on this Mac, but no local Whisper server answers at {base}. "
-        f"Start one (README: Voice that stays on your Mac): {LOCAL_STT_START}"
+        "Voice is set to stay on this computer, but no local Whisper server answers. "
+        f"Start one (README: Voice that stays on this computer): {LOCAL_STT_START}"
     )
 
 
@@ -769,7 +774,13 @@ def _port_open(host: str, port: int) -> bool:
 def cmd_doctor(args) -> int:
     cfg = _config_from_args(args)
     print(f"skyfall {__version__} doctor\n")
-    print_report(f"Permissions of {_host_app()}, the app that runs this terminal (only for skyfall run here):")
+    linux = sys.platform.startswith("linux")
+    if linux:
+        print_report(
+            "Linux preview: skyfall-linux handles display access and input. Start the brain with skyfall serve, then run the client in your X11 or Wayland session. For a headless check, try skyfall demo."
+        )
+    else:
+        print_report(f"Permissions of {_host_app()}, the app that runs this terminal (only for skyfall run here):")
     perms = _perm_checks()
     for name, status, why in perms:
         print_report(why, first=f"  {name:<17} {status:<14} ", rest=" " * 32)
@@ -779,20 +790,21 @@ def cmd_doctor(args) -> int:
         for line in app_lines:
             lead = line[: len(line) - len(line.lstrip())]
             print_report(line.lstrip(), first=lead, rest=lead + "    ")
-    try:
-        from .capture.displays import cursor_position, list_displays
+    if not linux:
+        try:
+            from .capture.displays import cursor_position, list_displays
 
-        print("\nDisplays:")
-        unit = "px" if sys.platform == "win32" else "pt"
-        for d in list_displays():
-            main = " main" if d.is_main else ""
-            print(
-                f"  id {d.display_id}{main}: origin ({d.x:.0f},{d.y:.0f}) {d.width_pt:.0f}x{d.height_pt:.0f} {unit} @{d.scale:g}x"
-            )
-        cx, cy = cursor_position()
-        print(f"  cursor at ({cx:.0f},{cy:.0f})")
-    except Exception as exc:
-        print(f"\nDisplays: error {exc}")
+            print("\nDisplays:")
+            unit = "px" if sys.platform == "win32" else "pt"
+            for d in list_displays():
+                main = " main" if d.is_main else ""
+                print(
+                    f"  id {d.display_id}{main}: origin ({d.x:.0f},{d.y:.0f}) {d.width_pt:.0f}x{d.height_pt:.0f} {unit} @{d.scale:g}x"
+                )
+            cx, cy = cursor_position()
+            print(f"  cursor at ({cx:.0f},{cy:.0f})")
+        except Exception as exc:
+            print(f"\nDisplays: error {exc}")
     print()
     print_report("Provider keys (env var names only, values never printed):")
     for vendor in (
@@ -825,19 +837,22 @@ def cmd_doctor(args) -> int:
             print_report(line.strip(), rest="  ")
     print()
     print_report(f"Configured: provider={cfg.provider} decider={cfg.decider} stt={cfg.stt}", rest="  ")
-    selection = (None, None) if sys.platform == "win32" else app_selection()
+    selection = app_selection() if sys.platform == "darwin" else (None, None)
     for line in selected_key_report(cfg, *selection):
         print_report(line, rest="  ")
     brain_up = _port_open("127.0.0.1", 8765)
-    if sys.platform == "win32":
+    if sys.platform != "darwin":
         how = "start with skyfall serve"
     else:
         how = "Skyfall.app starts one by itself; by hand: skyfall serve"
     print_report("Brain on 127.0.0.1:8765: " + ("running" if brain_up else f"not running ({how})"), rest="  ")
     failed_pings = []
-    if args.ping:
+    specs = []
+    if args.ping or args.ping_spec:
         print("\nPing (tiny text requests, provider charges may apply):")
         specs = args.ping_spec or _ping_specs(cfg)
+        if not specs:
+            print("  No providers with keys to ping. Use --ping-spec vendor:model to select one.")
         for spec in specs:
             ok, message = asyncio.run(_ping(spec, cfg))
             print(f"  {spec:<40} {message}")
@@ -849,7 +864,7 @@ def cmd_doctor(args) -> int:
     print_report(f"Voice (speech-to-text): {voice_line}", rest="  ")
     plan_line, plan_fix = chatgpt_plan_check(cfg)
     print_report(f"ChatGPT plan: {plan_line}", rest="  ")
-    print_report("Agent CLIs signed in on this Mac (their own status command only):")
+    print_report("Agent CLIs signed in on this computer (their own status command only):")
     for line in agent_accounts_check():
         print_report(line, first="  ", rest="    ")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
@@ -861,6 +876,8 @@ def cmd_doctor(args) -> int:
         # Not fixes: turning these on helps only `skyfall run` in this terminal, never Skyfall.app.
         for fix in terminal_permission_fixes(perms, _host_app()):
             print(f"\nNote (only for skyfall run in this terminal, Skyfall.app does not need it): {fix}")
+    if args.ping and not specs:
+        fixes.append("No text ping ran. Configure a provider key or select a model with --ping-spec.")
     if failed_pings:
         fixes.append(f"Check the ping results above for {', '.join(failed_pings)}. Verify the model name and access.")
     if point_fix:
@@ -872,13 +889,15 @@ def cmd_doctor(args) -> int:
     for note in doctor_notes(cfg):
         print()
         print_report(f"Note: {note}", rest="  ")
-    if not fixes:
+    if not fixes and linux:
+        print("\nAll good. Start the brain with skyfall serve and connect skyfall-linux.")
+    elif not fixes:
         print("\n" + all_good_line(has_app, terminal_ready=not terminal_permission_fixes(perms, _host_app())))
     else:
         print(f"\nTo fix ({len(fixes)}):")
         for i, fix in enumerate(fixes, 1):
             print_report(fix, first=f"  {i}. ")
-    return 0
+    return int(args.strict and bool(fixes))
 
 
 # ------------------------------------------------------------------------- run
@@ -910,7 +929,7 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
     from .act.backend import make_input_backend
     from .act.executor import Executor
     from .brain import Brain, BrainConfig, Printer, timing_table
-    from .capture.backends import make_backend
+    from .capture.backends import SampleScreen, make_backend
     from .capture.capturer import Capturer
     from .capture.displays import cursor_position, pick_display
     from .capture.gate import ChangeGate
@@ -926,7 +945,18 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
     live = bool(args.live)
     clock = SessionClock()
     out = Printer(clock)
-    tele = Telemetry(cfg.runs_dir, clock)
+    demo = args.cmd == "demo"
+    sample = split_spec(cfg.provider) == ("fake", "demo")
+    if sample:
+        from dataclasses import replace
+
+        # A saved click reviewer must never receive the demo task or frame.
+        cfg = replace(cfg, review_clicks=False, decider=cfg.decider if args.voice or args.voice_file else "local")
+    try:
+        tele = Telemetry(cfg.runs_dir, clock, enabled=not demo or args.runs_dir is not None)
+    except OSError as exc:
+        out(f"cannot open run log in {cfg.runs_dir}: {exc.strerror}")
+        return 2
     resources.callback(tele.close)
     resources.push_async_callback(aclose_all)
     mode = "LIVE" if live else "dry-run (nothing is injected)"
@@ -966,8 +996,11 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
     )
 
     try:
-        display = pick_display(cfg.display)
-        backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
+        if sample:
+            display, backend = SampleScreen.display, SampleScreen()
+        else:
+            display = pick_display(cfg.display)
+            backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
     except Exception as exc:
         out(f"capture unavailable: {exc}")
         return 2
@@ -1012,7 +1045,7 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
         fast_path=cfg.risk_fast_path,
     )
-    tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+    tasks = TaskStore(":memory:" if sample else Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     resources.callback(tasks.close)
     from .act.ax import element_chain
     from .act.focus import make_front_app
@@ -1028,8 +1061,8 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
         tasks=tasks,
         killswitch=killswitch,
         printer=out,
-        cursor=cursor_position,
-        ax_chain=None if sys.platform == "win32" else element_chain,
+        cursor=None if sample else cursor_position,
+        ax_chain=None if sample or sys.platform == "win32" else element_chain,
         # Keyboard lines after a terminal confirmation go back to the target
         # app first (issue #236). Live only: dry-run never asks.
         front_app=make_front_app() if live else None,
@@ -1054,7 +1087,7 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
 
     brain.reviewer = reviewer
     monitor = None
-    if not args.no_tap:
+    if not sample and not args.no_tap:
         from .act.interrupt import UserInputMonitor
 
         loop = asyncio.get_running_loop()
@@ -1148,7 +1181,8 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
         f"\ncapture: {cs['grabs']} grabs, {cs['kept']} kept by change gate, last grab {cs['grab_ms']} ms, "
         f"encode {cs['encode_ms']} ms" + (f", errors {cs['errors']} ({capturer.last_error})" if cs["errors"] else "")
     )
-    print(f"log: {tele.path}")
+    if tele.path:
+        print(f"log: {tele.path}")
     return 0 if result.status in ok else 1
 
 
@@ -1258,7 +1292,13 @@ async def _voice_start(args, cfg: Config, decider, brain, out):
 
 
 def cmd_run(args) -> int:
-    cfg = _config_from_args(args)
+    if args.cmd == "demo":
+        if args.runs_dir is not None and not args.runs_dir.strip():
+            raise ConfigError("--runs-dir cannot be blank")
+        cfg = Config(provider="fake:demo", decider="local", stt="off", runs_dir=args.runs_dir or "runs")
+        print("Offline demo | generated screen | no desktop access, microphone or network")
+    else:
+        cfg = _config_from_args(args)
     # A blank path is falsy below and would quietly fall back to the mic or --text.
     if args.voice_file is not None and not args.voice_file.strip():
         print("error: --voice-file requires a nonblank WAV path", file=sys.stderr)
@@ -1276,8 +1316,8 @@ def cmd_run(args) -> int:
                 "so it runs in dry-run only. Pick a real model for --live."
             )
             return 2
-        if sys.platform == "win32" and args.no_tap:
-            print("Windows live input requires the Esc and user-input hooks. Remove --no-tap.")
+        if args.no_tap:
+            print("Live input requires the Esc and user-input hooks. Remove --no-tap.")
             return 2
     # Before the live confirmation and before capture starts.
     if not (args.voice or args.voice_file or (args.text or "").strip()):
@@ -1313,12 +1353,31 @@ def cmd_run(args) -> int:
 
 
 # ---------------------------------------------------------------------- replay
+_REPLAY_ESCAPES = {code: f"\\x{code:02x}" for code in (*range(32), *range(127, 160)) if code not in (9, 10)}
+
+
+def _timing_summary(timings) -> str:
+    """Aggregate measured intervals only. No user- or model-supplied strings."""
+    from statistics import median
+    from .clock import CLOCKS
+
+    rows = [item.clocks() for item in timings]
+    lines = [f"Actions: {len(rows)}", "Interval          Samples    Median (ms)"]
+    for key in (*CLOCKS, "line", "total"):
+        values = [row[key] for row in rows if row[key] is not None]
+        if values:
+            lines.append(f"{key:<16} {len(values):>8} {median(values):>14.1f}")
+    return "\n".join(lines)
+
+
 def cmd_replay(args) -> int:
     from .brain import timing_table
     from .clock import ActionTiming
     from .telemetry import RunRecordError, iter_run
 
     def emit(text: str, *, file: TextIO = sys.stdout) -> None:
+        # Log text may contain terminal escape sequences from a model or file.
+        text = text.translate(_REPLAY_ESCAPES)
         # Redirected Windows streams may use a code page that can't represent the log.
         try:
             print(text, file=file)
@@ -1327,37 +1386,46 @@ def cmd_replay(args) -> int:
             print(safe, file=file)
 
     path = Path(args.run)
-    if path.exists() and not path.is_dir() and not path.is_file():
-        emit(f"cannot replay {path}: not a regular file", file=sys.stderr)
-        return 1
-    if path.is_dir():
-        latest = max(
-            (entry for entry in path.glob("*.jsonl") if entry.is_file()),
-            key=lambda entry: (entry.stat().st_mtime_ns, entry.name),
-            default=None,
-        )
-        if latest is None:
-            emit(f"no runs in {path}")
-            return 1
-        path = latest
+    shown = "log" if args.summary else path
     events = []
+    timings = []
     incomplete = False
+    seen = False
     try:
+        if path.is_dir():
+            latest = max(
+                (entry for entry in path.glob("*.jsonl") if entry.is_file()),
+                key=lambda entry: (entry.stat().st_mtime_ns, entry.name),
+                default=None,
+            )
+            if latest is None:
+                emit("no runs" if args.summary else f"no runs in {path}")
+                return 1
+            path = latest
+            if not args.summary:
+                shown = path
         for event in iter_run(path):
-            events.append(event)
+            seen = True
+            if event["type"] == "timing":
+                fields = {k: event[k] for k in ActionTiming.__dataclass_fields__ if k in event}
+                timings.append(ActionTiming(**fields))
+            elif not args.summary and event["type"] in ("session", "turn", "turn_done", "run_done"):
+                events.append(event)
     except RunRecordError as exc:
-        if not exc.unterminated or not events:
-            emit(f"cannot replay {path}: {exc}", file=sys.stderr)
+        if not exc.unterminated or not seen:
+            emit(f"cannot replay {shown}: {exc}", file=sys.stderr)
             return 1
         incomplete = True
         emit(
-            f"warning: {path}: {exc} at the end of the log; showing complete records only",
+            f"warning: {shown}: {exc} at the end of the log; showing complete records only",
             file=sys.stderr,
         )
     except OSError as exc:
-        emit(f"cannot replay {path}: {exc.strerror}", file=sys.stderr)
+        emit(f"cannot replay {shown}: {exc.strerror}", file=sys.stderr)
         return 1
-    timings = []
+    if args.summary:
+        emit(_timing_summary(timings))
+        return int(incomplete)
     emit(f"replay {path}")
     for ev in events:
         kind = ev["type"]
@@ -1369,9 +1437,6 @@ def cmd_replay(args) -> int:
             for line in (ev.get("text") or "").splitlines():
                 if line.strip():
                     emit(f"           | {line}")
-        elif kind == "timing":
-            fields = {k: ev.get(k) for k in ActionTiming.__dataclass_fields__}
-            timings.append(ActionTiming(**fields))
         elif kind == "run_done":
             emit(f"[{ev['t']:7.3f}] {ev['status']}: {ev.get('summary', '')}")
     if timings:
@@ -1381,7 +1446,10 @@ def cmd_replay(args) -> int:
 
 # ----------------------------------------------------------------------- bench
 def cmd_bench(args) -> int:
-    if args.target == "live" and sys.platform == "win32":
+    if min(args.n, args.provider_n, args.runs) < 1:
+        print("error: -n, --provider-n and --runs must be positive", file=sys.stderr)
+        return 2
+    if args.target == "live" and sys.platform != "darwin":
         print("bench live requires the macOS app", file=sys.stderr)
         return 2
     if args.target == "live":
@@ -1395,34 +1463,37 @@ def cmd_bench(args) -> int:
     from .capture.backends import make_backend
     from .capture.displays import pick_display
     from .capture.gate import encode_jpeg
+    from .redact import redact
+    from statistics import median
 
     cfg = _config_from_args(args)
+    grabs, encs, sizes = [], [], []
     try:
         display = pick_display(cfg.display)
         backend = make_backend(args.capture_backend, cfg.exclude_bundle_ids)
+        for _ in range(args.n):
+            t0 = time.perf_counter()
+            img = backend.grab(display, cfg.max_edge)
+            t1 = time.perf_counter()
+            jpeg = encode_jpeg(img, cfg.jpeg_quality)
+            t2 = time.perf_counter()
+            grabs.append((t1 - t0) * 1000)
+            encs.append((t2 - t1) * 1000)
+            sizes.append(len(jpeg))
     except Exception as exc:
-        print(f"capture unavailable: {exc}", file=sys.stderr)
+        print(f"capture unavailable: {redact(str(exc))}", file=sys.stderr)
         return 2
-    grabs, encs, sizes = [], [], []
-    for _ in range(args.n):
-        t0 = time.perf_counter()
-        img = backend.grab(display, cfg.max_edge)
-        t1 = time.perf_counter()
-        jpeg = encode_jpeg(img, cfg.jpeg_quality)
-        t2 = time.perf_counter()
-        grabs.append((t1 - t0) * 1000)
-        encs.append((t2 - t1) * 1000)
-        sizes.append(len(jpeg))
-    med = lambda xs: sorted(xs)[len(xs) // 2]  # noqa: E731
     print(
-        f"capture {backend.name}: {img.width}x{img.height}, grab median {med(grabs):.1f} ms, "
-        f"jpeg q{cfg.jpeg_quality} median {med(encs):.1f} ms, {med(sizes) // 1024} KB"
+        f"capture {backend.name}: {img.width}x{img.height}, grab median {median(grabs):.1f} ms, "
+        f"jpeg q{cfg.jpeg_quality} median {median(encs):.1f} ms, {int(median(sizes) // 1024)} KB"
     )
+    failed = False
     if args.provider:
         for _ in range(args.provider_n):
-            _, message = asyncio.run(_ping(args.provider, cfg))
+            ok, message = asyncio.run(_ping(args.provider, cfg))
+            failed |= not ok
             print(f"{args.provider}: {message}")
-    return 0
+    return int(failed)
 
 
 # ---------------------------------------------------------------------- models
@@ -1475,7 +1546,7 @@ class _ExactArgs(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     p = _ExactArgs(
         prog="skyfall",
-        description="Voice-and-screen computer-use agent for macOS and Windows",
+        description="Voice-and-screen agent for macOS, Windows and the Linux client preview",
     )
     p.add_argument("--version", action="version", version=f"skyfall {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1497,6 +1568,11 @@ def build_parser() -> argparse.ArgumentParser:
     desktop = sub.add_parser("desktop", help="open the Windows desktop workspace")
     desktop.set_defaults(func=cmd_desktop)
 
+    demo = sub.add_parser("demo", help="try the offline planner on a generated screen, with no API key")
+    demo.add_argument("--runs-dir", help="save a replayable timing log in this directory (default: no log)")
+    demo.add_argument("--quiet", action="store_true", help="hide mapped OS events")
+    demo.set_defaults(func=cmd_run, live=False, voice=False, voice_file=None, text="Show me a dry run")
+
     r = sub.add_parser("run", help="run the agent loop")
     common(r)
     r.add_argument("--provider", help="vendor:model, e.g. openrouter:anthropic/claude-haiku-5.5")
@@ -1510,7 +1586,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument(
         "--stt",
         help="speech-to-text spec, e.g. openai:gpt-4o-mini-transcribe, deepseek:asr, or parakeet:v3 or "
-        "whisper-local to keep the audio on this Mac (setup: the README section Voice that stays on your Mac)",
+        "whisper-local to keep the audio on this computer (setup: the README section Voice that stays on this computer)",
     )
     r.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     mode = r.add_mutually_exclusive_group()
@@ -1520,7 +1596,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--max-turns", type=int, help="turn limit (default: 10 with --live, 6 in dry-run)")
     r.add_argument("--fps", type=float)
     r.add_argument("--runs-dir")
-    r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only on Windows)")
+    r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only)")
     r.add_argument(
         "--no-confirm", action="store_true", help="never ask before sending, deleting, paying or entering credentials"
     )
@@ -1529,8 +1605,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     d = sub.add_parser("doctor", help="check permissions, keys and providers")
     common(d)
+    d.add_argument("--strict", action="store_true", help="exit 1 when the report lists fixes")
     d.add_argument("--ping", action="store_true", help="send a tiny request to each provider with a key")
-    d.add_argument("--ping-spec", action="append", help="provider spec to ping (repeatable)")
+    d.add_argument(
+        "--ping-spec", action="append", help="send a text ping only to this provider (repeatable, charges may apply)"
+    )
     d.add_argument("--stt", help="check this speech-to-text spec instead of the configured one (e.g. whisper-local)")
     d.add_argument("--stt-language", metavar="CODE", help=STT_LANGUAGE_HELP)
     d.set_defaults(func=cmd_doctor)
@@ -1546,6 +1625,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     rp = sub.add_parser("replay", help="print a recorded run (JSONL) with its timing table")
     rp.add_argument("run", nargs="?", default="runs", help="run file or runs/ directory (latest)")
+    rp.add_argument(
+        "--summary", action="store_true", help="only print aggregate timings, omitting task and command text"
+    )
     rp.set_defaults(func=cmd_replay)
 
     b = sub.add_parser("bench", help="measure capture and provider latency, or Live mode vs the planner (bench live)")
@@ -1578,13 +1660,20 @@ def build_parser() -> argparse.ArgumentParser:
     b.set_defaults(func=cmd_bench)
     serve = sub.add_parser("serve", help="listen for v1 app sessions")
     r.add_argument("--local-ocr", action=argparse.BooleanOptionalAction, help="read visible save status locally")
-    serve.add_argument("--local-ocr", action=argparse.BooleanOptionalAction, help="resolve quoted labels and check saves locally")
+    serve.add_argument(
+        "--local-ocr", action=argparse.BooleanOptionalAction, help="resolve quoted labels and check saves locally"
+    )
     for parser in (r, serve):
         parser.add_argument("--landmarks", action=argparse.BooleanOptionalAction, help="number visual controls")
         parser.add_argument("--goal-check", action=argparse.BooleanOptionalAction, help="check for unsaved changes")
-        parser.add_argument("--review-provider", help="vision provider:model receiving unmarked frames and tasks with --review-clicks")
-        parser.add_argument("--review-clicks", action=argparse.BooleanOptionalAction,
-                            help="require a second vision call for pixel clicks")
+        parser.add_argument(
+            "--review-provider", help="vision provider:model receiving unmarked frames and tasks with --review-clicks"
+        )
+        parser.add_argument(
+            "--review-clicks",
+            action=argparse.BooleanOptionalAction,
+            help="require a second vision call for pixel clicks",
+        )
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8765)
     for key in ("provider", "decider", "stt", "config"):
@@ -1787,13 +1876,13 @@ def serve_notes(cfg: Config) -> list[str]:
         supplied = set(filter(None, (from_app or "").split(",")))
         where = "from Skyfall.app (Keychain)" if src in supplied else "from this environment"
         notes.append(f"model {cfg.provider} uses {src}, {where}")
-    from .audio.stt import LOCAL_VENDOR, LocalURLError, language_name, loopback_url
+    from .audio.stt import LOCAL_VENDOR, LocalURLError, language_name, local_server_label
 
     if split_spec(cfg.stt)[0] == LOCAL_VENDOR:
         try:
             notes.append(
-                f"speech-to-text {cfg.stt} at {loopback_url(cfg.base_url_unchecked(LOCAL_VENDOR))}: "
-                "audio stays on this Mac"
+                f"speech-to-text {cfg.stt} at {local_server_label(cfg.base_url_unchecked(LOCAL_VENDOR))}: "
+                "audio stays on this computer"
             )
         except LocalURLError as exc:
             notes.append(f"speech-to-text {cfg.stt} is refused: {exc}")

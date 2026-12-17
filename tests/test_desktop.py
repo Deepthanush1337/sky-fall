@@ -58,7 +58,10 @@ def test_demo_uses_real_engine_without_accessing_desktop(monkeypatch, tmp_path):
     monkeypatch.setattr(displays, "pick_display", lambda index: pytest.fail("captured a display"))
     monkeypatch.setattr(backends, "make_backend", lambda *args: pytest.fail("started capture"))
     events = []
-    session = Session(Config(data_dir=str(tmp_path), runs_dir=str(tmp_path)), DEMO, "", 1, False, events.append)
+    cfg = Config(data_dir=str(tmp_path), runs_dir=str(tmp_path), review_clicks=True, review_provider="invalid:review")
+    session = Session(cfg, DEMO, "", 1, False, events.append, decider="invalid:checker")
+    assert not session.cfg.review_clicks and session.cfg.stt == "off"
+    assert session.cfg.decider == "local" and cfg.review_clicks
     assert asyncio.run(session.run()) == 0
     assert session.result.status == "done"
     assert any("hello from Skyfall" in line for line in events)

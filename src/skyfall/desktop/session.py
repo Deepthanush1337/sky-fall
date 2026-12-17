@@ -34,15 +34,6 @@ MODELS = {
 }
 
 
-class SampleScreen:
-    name = "sample"
-
-    def grab(self, display, max_edge):
-        from PIL import Image
-
-        return Image.new("RGB", (1280, 720), "#173661")
-
-
 class SelectedScreen:
     """Discard a frame if its capture rectangle no longer matches the approved display."""
 
@@ -150,7 +141,9 @@ class Session:
             cfg,
             provider=provider,
             display=display,
-            decider=decider,
+            decider="local" if self.demo else decider,
+            review_clicks=False if self.demo else cfg.review_clicks,
+            stt="off" if self.demo else cfg.stt,
             log_sessions=False,
             app_notes=False,
             confirmations=True if confirmations is None else bool(confirmations),
@@ -167,7 +160,9 @@ class Session:
 
     def capture(self):
         if self.demo:
-            return DisplayGeometry(1, 0, 0, 1280, 720, 1), SampleScreen()
+            from ..capture.backends import SampleScreen
+
+            return SampleScreen.display, SampleScreen()
         from ..capture.backends import make_backend
 
         if self.cfg.display < 1 or self.screen is None:

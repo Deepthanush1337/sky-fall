@@ -84,3 +84,28 @@ def test_only_selected_adapter_replaces_its_default(monkeypatch):
     assert cli._ping_specs(cfg) == ["claude:chosen", cli.DEFAULT_PING_MODELS["gemini"]]
     monkeypatch.delenv("TEST_A")
     assert cli._ping_specs(cfg) == [cli.DEFAULT_PING_MODELS["gemini"]]
+
+
+def test_specific_ping_without_ping_flag_and_redacted_reply(doctor, monkeypatch):
+    token = "synthetic-test-key-that-is-longer-than-twenty"
+    monkeypatch.setenv("TEST_API_KEY", token)
+    calls, output = doctor("--ping-spec", "gemini:chosen", parts=[{"text": token}])
+    assert calls == ["chosen"]
+    assert "[redacted]" in output and token[:10] not in output
+
+
+def test_strict_status_and_linux_setup(doctor, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(platform="linux", stdout=cli.sys.stdout, stderr=cli.sys.stderr))
+    monkeypatch.setattr(cli, "agent_accounts_check", lambda: [])
+    monkeypatch.setattr(cli, "app_selection", lambda: pytest.fail("checked macOS keychain"))
+    monkeypatch.setattr("skyfall.capture.displays.list_displays", lambda: pytest.fail("queried displays"))
+    assert cli.main(["doctor", "--strict"]) == 0
+    out = capsys.readouterr().out
+    assert "skyfall-linux" in out and "skyfall serve" in out
+    assert "Skyfall.app" not in out and "Mac" not in out and "Quartz" not in out
+    monkeypatch.setattr(cli, "voice_check", lambda _: ("off", "fix voice"))
+    assert cli.main(["doctor", "--strict"]) == 1
+    assert "fix voice" in capsys.readouterr().out
+    assert cli.main(["doctor"]) == 0

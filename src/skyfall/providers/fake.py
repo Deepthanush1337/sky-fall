@@ -127,6 +127,9 @@ def create(model: str, config) -> FakeProvider:
     import os
     from pathlib import Path
 
+    # The built-in demo is fixed even in a shell configured for benchmarks.
+    if model in SCRIPTS:
+        return FakeProvider(model, script=SCRIPTS[model])
     path = os.environ.get("SKYFALL_FAKE_SCRIPT_FILE")
     raw = ""
     if path:
@@ -140,7 +143,7 @@ def create(model: str, config) -> FakeProvider:
     seed = os.environ.get("SKYFALL_FAKE_UNRELIABLE")  # a seed: repeat and reorder chunks
     return FakeProvider(
         model,
-        SCRIPTS.get(model) or script,
+        script,
         delay_s=float(os.environ.get("SKYFALL_FAKE_CHUNK_MS") or 0) / 1000,
         first_token_s=float(os.environ.get("SKYFALL_FAKE_TTFT_MS") or 0) / 1000,
         unreliable_seed=int(seed) if seed and seed.strip().isdigit() else None,

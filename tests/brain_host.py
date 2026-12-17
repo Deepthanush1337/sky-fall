@@ -30,12 +30,11 @@ def as_brain_host(monkeypatch, platform: str) -> None:
 
     name = SYS_PLATFORM[platform]
     monkeypatch.setattr(sys.modules[__name__], "HOST", platform)
-    own = "windows" if name == "win32" else "macos"  # as platforms.local_platform decides
     fake_sys = types.SimpleNamespace(platform=name)
     monkeypatch.setattr(keys, "sys", fake_sys)
     monkeypatch.setattr(events, "sys", fake_sys)
-    monkeypatch.setattr(platforms, "local_platform", lambda: own)
-    monkeypatch.setattr(prompt, "local_platform", lambda: own)  # imported by name there
+    monkeypatch.setattr(platforms, "local_platform", lambda: platform)
+    monkeypatch.setattr(prompt, "local_platform", lambda: platform)  # imported by name there
 
 
 def pinned() -> bool:

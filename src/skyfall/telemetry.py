@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from .clock import SessionClock
+from .clock import ActionTiming, SessionClock
 
 
 class Telemetry:
@@ -54,6 +54,42 @@ class RunRecordError(ValueError):
         self.unterminated = unterminated
 
 
+_TIMESTAMPS = tuple(key for key in ActionTiming.__dataclass_fields__ if key.endswith("_t"))
+
+
+def _check_record(record: dict, line: int) -> None:
+    """Validate fields used by replay. Leave unknown event types and extra fields alone."""
+    kind = record["type"]
+
+    def require(key: str, expected: type) -> None:
+        if type(record.get(key)) is not expected:
+            raise RunRecordError(line, f"missing or invalid {kind}.{key}")
+
+    def timestamp(key: str) -> None:
+        value = record.get(key)
+        # Leave room for differences and conversion to milliseconds. This also
+        # rejects NaN, infinities, booleans and integers too large for floats.
+        if type(value) not in (int, float) or not -1e300 < value < 1e300:
+            raise RunRecordError(line, f"missing or invalid {kind}.{key}")
+
+    if kind in ("turn", "run_done"):
+        timestamp("t")
+    if kind == "turn":
+        require("turn", int)
+        require("frame_seq", int)
+    elif kind == "turn_done" and record.get("text") is not None:
+        require("text", str)
+    elif kind == "run_done":
+        require("status", str)
+    elif kind == "timing":
+        require("turn", int)
+        require("index", int)
+        require("command", str)
+        for key in _TIMESTAMPS:
+            if record.get(key) is not None:
+                timestamp(key)
+
+
 def iter_run(path: str | Path) -> Iterator[dict[str, Any]]:
     """Read events in order, identifying a possibly interrupted final write."""
     path = Path(path)
@@ -83,8 +119,11 @@ def iter_run(path: str | Path) -> Iterator[dict[str, Any]]:
                 record = json.loads(line)
             except json.JSONDecodeError:
                 raise RunRecordError(lineno, "invalid JSON record", unterminated=unterminated) from None
+            except (ValueError, RecursionError):
+                raise RunRecordError(lineno, "JSON record exceeds parser limits") from None
             if not isinstance(record, dict) or not isinstance(record.get("type"), str):
                 raise RunRecordError(lineno, "expected an event object with a string type")
+            _check_record(record, lineno)
             yield record
 
 

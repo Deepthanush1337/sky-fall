@@ -8,6 +8,10 @@ from ..types import DisplayGeometry
 
 
 def _quartz():
+    if sys.platform.startswith("linux"):
+        raise RuntimeError(
+            "On Linux use skyfall serve with skyfall-linux for capture, or skyfall demo for a generated screen."
+        )
     import Quartz  # noqa: N813
 
     return Quartz

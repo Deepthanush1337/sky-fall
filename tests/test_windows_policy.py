@@ -129,6 +129,9 @@ def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
     from skyfall.types import DisplayGeometry
 
     display = DisplayGeometry(2, -1280, -80, 1280, 720, 1, False)
+    from skyfall.providers.fake import DEMO_SCRIPT, FakeProvider
+
+    monkeypatch.setattr("skyfall.providers.get_provider", lambda *_: FakeProvider(script=DEMO_SCRIPT))
     regions = []
 
     def grab(region):
@@ -144,7 +147,7 @@ def test_cli_dry_run_on_secondary_monitor(monkeypatch, tmp_path, capsys):
         cli,
         "load_config",
         lambda *_: cli.Config(
-            provider="fake:demo",
+            provider="fake:scripted",
             decider="local",
             data_dir=str(tmp_path),
             runs_dir=str(tmp_path),

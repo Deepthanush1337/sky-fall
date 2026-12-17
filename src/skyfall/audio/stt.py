@@ -4,7 +4,7 @@
   groq:<model>            any OpenAI-compatible transcription endpoint via base_urls
   gemini:<model>          Google Gemini generateContent with inline WAV audio
   whisper-local[:<model>] a Whisper server on this Mac (whisper.cpp or faster-whisper),
-                          loopback only: the audio never leaves the machine (README: Voice that stays on your Mac)
+                          loopback only: the audio never leaves the machine (README: Voice that stays on this computer)
   openai-compatible:<model> a local or self-hosted server; the key is optional
   deepseek:asr            DeepSeek /v1/tools/asr (one model, up to 120 s per request;
                           only when DeepSeek is the model, see cli.serve_notes)
@@ -228,19 +228,33 @@ def loopback_url(url: str) -> str:
     off the Mac."""
     try:
         u = httpx.URL(url)
-    except Exception as exc:
-        raise LocalURLError(f"bad local speech-to-text URL {url!r}") from exc
+    except Exception:
+        raise LocalURLError("bad local speech-to-text URL") from None
     if u.scheme not in {"http", "https"} or not u.host:
-        raise LocalURLError(f"local speech-to-text URL must be http://127.0.0.1:PORT/v1, got {url!r}")
+        raise LocalURLError("local speech-to-text URL must be http://127.0.0.1:PORT/v1")
     try:
         ok = ipaddress.ip_address(u.host).is_loopback
     except ValueError:
         ok = False
     if not ok:
-        raise LocalURLError(f"local speech-to-text must listen on 127.0.0.1 (this Mac only), got host {u.host!r}")
+        raise LocalURLError("local speech-to-text must listen on 127.0.0.1 or ::1 (this computer only)")
     if u.userinfo:
         raise LocalURLError("local speech-to-text URL must not carry a user name or password")
     return str(u).rstrip("/")
+
+
+def local_server_label(base_url: str) -> str:
+    """Keep private paths and query parameters out of diagnostics."""
+    url = httpx.URL(loopback_url(base_url))
+    return str(url.copy_with(path="/v1" if url.path == "/v1" else "/", query=None, fragment=None)).rstrip("/")
+
+
+def _local_endpoint(base_url: str, suffix: str) -> httpx.URL:
+    # Insert the endpoint before any query string. Preserve encoded path segments.
+    url = httpx.URL(base_url)
+    path = url.raw_path.partition(b"?")[0].rstrip(b"/")
+    query = b"?" + url.query if url.query else b""
+    return url.copy_with(raw_path=path + suffix.encode("ascii") + query, fragment=None)
 
 
 class LocalWhisper(OpenAITranscription):
@@ -270,7 +284,7 @@ class LocalWhisper(OpenAITranscription):
         data = self.form()
         self.last_request = data
         wav = pcm_to_wav(resample(pcm, rate, LOCAL_RATE), LOCAL_RATE)
-        url = f"{self.base_url}/audio/transcriptions"
+        url = _local_endpoint(self.base_url, "/audio/transcriptions")
         try:
             async with self._client() as c:
                 resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
@@ -282,7 +296,7 @@ class LocalWhisper(OpenAITranscription):
             raise LocalSpeechError(
                 "No local Whisper server. See Settings.",
                 f"No local Whisper server answers at {where} ({type(exc).__name__}). Start it as in "
-                "the README section Voice that stays on your Mac, pick a speech model on this Mac, or turn off Voice stays on this Mac "
+                "the README section Voice that stays on this computer, pick a speech model on this Mac, or turn off Voice stays on this Mac "
                 "in Settings > Voice.",
             ) from exc
         self.last_ms = (time.perf_counter() - t0) * 1000
@@ -315,18 +329,19 @@ async def probe_local(base_url: str, timeout_s: float = 1.0) -> str:
         base = loopback_url(base_url)
     except LocalURLError as exc:
         return f"REFUSED: {exc}"
+    label = local_server_label(base)
     origin = str(httpx.URL(base).copy_with(path="/", query=None, fragment=None))
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=timeout_s) as c:
-        for url in (f"{base}/models", origin):
+        for url in (_local_endpoint(base, "/models"), origin):
             try:
                 r = await c.get(url)
             except httpx.TransportError:
-                return f"not running ({base})"
+                return f"not running ({label})"
             if r.is_redirect:
-                return f"REFUSED: {url} redirects elsewhere"
+                return f"REFUSED: {label} redirects elsewhere"
             if r.status_code < 400:
-                return f"answers at {base}"
-    return f"answers at {base} (HTTP {r.status_code} on GET; transcription not checked)"
+                return f"answers at {label}"
+    return f"answers at {label} (HTTP {r.status_code} on GET; transcription not checked)"
 
 
 class AudioTooLong(RuntimeError):

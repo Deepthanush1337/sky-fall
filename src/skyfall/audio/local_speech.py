@@ -47,7 +47,9 @@ NO_RUNTIME = (
 
 
 if sys.platform == "win32":
-    UNSUPPORTED = "On-device speech needs Python 3.12 or 3.13. Create a virtual environment with py -3.13 -m venv .venv."
+    UNSUPPORTED = (
+        "On-device speech needs Python 3.12 or 3.13. Create a virtual environment with py -3.13 -m venv .venv."
+    )
     NO_RUNTIME = (
         "On-device speech is not part of this brain (the local-stt extra). "
         'From the Skyfall folder run .venv\\Scripts\\python -m pip install -e ".[local-stt]"'

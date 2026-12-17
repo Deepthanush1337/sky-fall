@@ -16,18 +16,50 @@
 
 <p align="center"><b>Speak a task. See the plan.</b></p>
 
-Skyfall turns spoken or typed requests into desktop actions across **Windows**, **macOS**, and **Linux**. Every OS client stays strictly separated from the Python brain over an authenticated local protocol ([`protocol/skyfall-protocol.v1.json`](protocol/skyfall-protocol.v1.json)), passing every action through a fail-closed safety gate (`Preview` / `Dry-run` by default, `Esc` twice within 1 s to release keys and stop, and explicit approval before sending, deleting, paying, or entering credentials).
+Skyfall turns a spoken or typed request into a plan you can inspect before letting it control your desktop. Try “Find the export button” in Guide, preview the proposed clicks, or record a Windows routine to repeat a task without calling a model.
 
-Start with [Windows](#windows-desktop), [macOS](#macos), or [Linux](#linux).
+[Try it offline](#try-it-offline) · [Windows](#windows-desktop) · [macOS](#macos) · [Linux preview](#linux) · [Privacy](#what-leaves-your-computer) · [Contribute](#contributing)
 
 <p align="center">
   <img src="docs/assets/command-bar.png" width="542" alt="Skyfall floating command bar on Windows showing Preview mode, Gemini selector, dictation toggle, and submit button.">
   <img src="docs/assets/listening.png" width="130" alt="Skyfall listening status orb with Stop button.">
 </p>
 
+## Try it offline
+
+With Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/), run these commands in PowerShell or a POSIX shell. Installation downloads dependencies. The demo itself works offline, even on a headless machine.
+
+```sh
+git clone https://github.com/rushmanthnalluri/sky-fall
+cd sky-fall
+uv venv --seed --python 3.12
+uv pip install -e .
+uv run --no-project skyfall demo
+```
+
+Already installed Skyfall? Run **`skyfall demo`**. A scripted model proposes five commands against a generated screen. The real parser, safety checks and dry-run executor show what would happen. Look for `click 640 360`, `type "hello from Skyfall"` and `result: done`. No API key, display permissions or microphone are needed. The demo ignores your configuration and leaves no task history or run log by default.
+
+To explore the timing data, activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash. Then run the following commands.
+
+```sh
+skyfall demo --runs-dir demo-runs
+skyfall replay demo-runs
+skyfall replay demo-runs --summary
+```
+
+Replay reads the newest JSONL log in the directory and never executes its commands. `--summary` shows counts and median milliseconds for measured intervals, omitting paths, model names and task text. The demo measures a local script. See [benchmarks](BENCHMARKS.md) for other workloads.
+
 ## Install
 
-Build from source or build platform installers from this repository (see [Build installers from source](#build-installers-from-source)). No signed releases are published on the Releases page yet.
+Choose a client for real desktop tasks. These are [source builds](#build-installers-from-source). Signed releases are not yet available.
+
+| Platform | Interface | How to stop an acting session |
+|---|---|---|
+| [Windows](#windows-desktop) | Floating bar with Preview, Guide, Background and Drive | Press **Esc twice** within one second |
+| [macOS](#macos) | Menu bar with Dry-run, Guide, Background and opt-in Drive | Press **Esc twice** within one second |
+| [Linux preview](#linux) | Rust client with dry-run, Guide and Background | X11 uses **Esc twice**. Wayland uses the portal shortcut, normally **Super+Esc** |
+
+**Before sharing a real screen**, close sensitive windows and review [what leaves your computer](#what-leaves-your-computer). Preview and dry-run prevent input. They can still send screenshots and task text to your chosen providers.
 
 ### Windows desktop
 
@@ -90,7 +122,9 @@ cd app && ./scripts/test.sh
 
 ### Linux
 
-Skyfall includes a native Rust client (`skyfall-linux` in `clients/linux/`) supporting **X11** (`x11rb`: RandR, Composite + Damage paint checks, `_NET_WM_PID` + `/proc` binding, XTest, XInput2 raw `Esc` twice), **Wayland portals** (`ScreenCast`, `RemoteDesktop`, `GlobalShortcuts`, optional `--features pipewire`), and **AT-SPI** (`Background` actions via `Action`, `EditableText`, `Component.GrabFocus`, skipping password fields).
+Use Python 3.12 or 3.13 for the brain and Rust 1.85+ with Cargo for the native client. On Linux, `skyfall-linux` handles display access and input. The standalone Python `skyfall run` capture path supports Windows and macOS.
+
+Start the brain in the first terminal.
 
 ```bash
 git clone https://github.com/rushmanthnalluri/sky-fall
@@ -146,42 +180,30 @@ Every action flows from the brain over `ws://127.0.0.1:8765/v1/session` (authent
 
 ## Command line
 
-Activate your virtual environment and verify your setup:
+Activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash. Run `skyfall doctor` to check the configured services and platform setup. It may probe configured server addresses. Use `skyfall demo` for an offline check.
 
-**Windows (PowerShell):**
+| Command | What to expect |
+|---|---|
+| `skyfall doctor --strict` | Exit code 1 when the report lists fixes, including voice setup. Plain `doctor` keeps its informational exit status. |
+| `skyfall doctor --ping-spec gemini:YOUR_MODEL_ID` | Send a short text request to one model. Repeat `--ping-spec` for more models. |
+| `skyfall doctor --ping` | Try the default text probes for providers with keys. Provider charges may apply to either kind of ping. |
+| `skyfall replay runs/ --summary` | Print timing statistics for the most recently modified log. A partial final record produces a warning and exit code 1. |
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-skyfall doctor
-skyfall run --dry-run --text "search for Jev in the browser" --provider gemini:gemini-3.1-flash-lite
+**Windows and macOS** can also run a one-shot task from the terminal. With a local [Ollama](https://ollama.com/) server and the `gemma3:4b` vision model already loaded, try the following on a non-sensitive display.
+
+```sh
+skyfall run --dry-run --provider ollama:gemma3:4b --decider local --text "Where is the search box?"
 ```
 
-**macOS / Linux (Bash):**
+For cloud models, [choose a provider](#use-any-model) and set its key in the environment. Use `--voice` with the voice extra or `--voice-file hello.wav` for a recorded request. Review the [speech settings](#voice-that-stays-on-this-computer) before supplying audio.
 
-```bash
-source .venv/bin/activate
-skyfall doctor                        # macOS also checks Screen Recording, Accessibility & Input Monitoring
-skyfall run --dry-run --text "search for Jev in the browser" \
-  --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
-```
-
-Dry-run prints the planned commands without injecting OS input. Pass `--live` to authorize execution (confirm first; **Esc twice** within 1 second releases held keys and stops; touching mouse or keyboard pauses the agent):
-
-```bash
-skyfall run --live --text "search for Jev in the browser" \
-  --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
-skyfall run --voice --provider gemini:gemini-3.1-flash-lite
-skyfall run --voice-file hello.wav --provider gemini:gemini-3.1-flash-lite
-skyfall replay runs/                  # timing table of the last run
-```
-
-To test provider keys with a short text request, run `skyfall doctor --ping` (or `--ping-spec gemini:YOUR_MODEL_ID`).
+`--live` authorizes real input and starts a **new** run on the current screen. It can choose different actions from the preview. The input monitor is required in live mode. Press **Esc twice** within one second to stop. Linux users should follow the [two-terminal setup](#linux).
 
 ### Voice that stays on this computer
 
 Two local options keep audio off the network (both block Live mode while active, since Live streams audio to a remote realtime endpoint):
 
-1. **Built-in on-device models (`onnx-asr`):**
+1. **Built-in on-device models (`onnx-asr`).** For a Python source install use `python -m pip install -e ".[local-stt]"` on Python 3.12 or 3.13 before downloading weights.
 
    ```bash
    skyfall speech-model install parakeet:v3    # or whisper:small, canary:180m-flash, whisper:turbo
@@ -201,8 +223,9 @@ Two local options keep audio off the network (both block Live mode while active,
      https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin
    whisper.cpp/build/bin/whisper-server --host 127.0.0.1 --port 8178 \
      --inference-path /v1/audio/transcriptions -l auto -m whisper.cpp/models/ggml-base.bin
-   skyfall doctor --stt whisper-local --stt-language es
    ```
+
+   In a second terminal, run `skyfall doctor --stt whisper-local --stt-language es`.
 
 Per-app notes (`~/.skyfall/app-notes.json`) let you attach instructions sent only while a specific target app is active:
 
@@ -282,16 +305,16 @@ Remove downloaded models anytime with `skyfall speech-model remove <model>`. Pro
 
 See [BENCHMARKS.md](BENCHMARKS.md) for offline reproducible end-of-speech latency measurements (`make bench-speed`).
 
-## Skyfall compared
+## Which mode should I use?
 
-| | Skyfall | OpenAI Skydive | HeyClicky |
-|---|---|---|---|
-| Open source | Yes, MIT | No | No (archived snapshot only) |
-| Models | Any (OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, local/self-hosted) | OpenAI only | Vendor-selected |
-| Platforms | **Windows desktop**, **macOS**, and **Linux** (X11/Wayland preview) | macOS | macOS and Windows |
-| Price | Free; you pay your own model usage | ChatGPT Pro (from $100/mo) | Free tier, $20 and $100 plans |
+| Goal | Mode | Example |
+|---|---|---|
+| Check the proposed actions | Preview / Dry-run | “Show me how you would search for a train.” |
+| See instructions on screen | Guide | “Circle the export button.” |
+| Use controls in one app without moving the pointer | Background | “Select the second item in the list.” |
+| Interact with the foreground desktop | Drive | “Open Calculator.” |
 
-*Comparison details as of December 2026.*
+Background can still change data. Availability depends on the controls exposed by the target app. If a control is missing or ambiguous, switch to Guide and inspect it yourself.
 
 ## Command grammar
 
@@ -331,7 +354,7 @@ erase [@ID | X Y W H] | clear
 
 ## What leaves your computer
 
-First-run disclosure confirms your active endpoint before any frame or audio is shared, and the workspace / menu bar continuously shows where frames go (`Entire display` vs single app, model provider, router).
+The desktop apps show the selected provider and capture scope. The CLI uses your command-line options and configuration. Check the planner, decider, click reviewer and speech provider separately. The following table describes native client behavior where those protections are supported.
 
 | Scope | Whole screen | Single-app capture (`Share` / `Private`) |
 |---|---|---|
@@ -339,13 +362,15 @@ First-run disclosure confirms your active endpoint before any frame or audio is 
 | Voice | Dictation stays on-device when using `onnx-asr` or `whisper-local`; push-to-talk / Voice Drive sends only when cloud STT is selected | Same |
 | Accessibility text | Foreground/active target metadata; password fields and masked secret text excluded | Bound target process only; passwords excluded |
 
-Everything stays on your machine when using a local vision server (`ollama:`, `lmstudio:`, `vllm:`), local decider (`local` / `nemotron`), and local STT (`parakeet:v3`, `whisper:small`, `whisper-local`).
+To keep inference local, check that every enabled endpoint is on your computer, including custom base URLs. Choose a local vision server, `--decider local` and [local speech](#voice-that-stays-on-this-computer). Model downloads, update checks and websites opened by tasks can still use the network.
+
+**Keep real run logs private.** Standalone `skyfall run` writes JSONL files in `runs/` by default. They can include task text, typed content and model replies. Use `skyfall replay runs/ --summary` to share timings without the raw log. CLI tasks can also persist in `~/.skyfall/tasks.sqlite`.
 
 ## Safety
 
-- **Safe defaults:** CLI starts in `--dry-run`; Windows workspace defaults to `Preview`; headless Rust clients enforce `dry-run` and refuse `drive`.
-- **Confirmation before irreversible actions:** Sending messages/emails, deleting files, payments, closing/system shortcuts, and entering credentials always prompt (`Cancel` / `Now` floating pill or terminal prompt) with target window focus checks.
-- **Immediate kill switch & takeover stop:** Pressing **Esc twice** within 1 second releases held keys/buttons and halts execution; physical mouse or keyboard input interrupts `Drive` / `Dry-run`.
+- **Safe defaults:** CLI starts in `--dry-run`; Windows workspace defaults to `Preview`; headless Rust clients default to `dry-run` and refuse `drive`.
+- **Confirmations.** Keep the default confirmation checks enabled for actions such as sending, deleting, paying and entering credentials. The CLI supports an explicit `--no-confirm` override. Review the target and proposed input before approving anything.
+- **Emergency stop.** Use the [platform shortcut](#install) for your session. Physical input interrupts Drive. The headless Linux client refuses Background when the stop monitor is unavailable.
 - **Masking limits.** Native clients rely on accessibility data supplied by apps. Custom-drawn fields, images and unsupported controls can hide sensitive text from detection. Use pinned masks or exclude sensitive apps. The standalone Python capture path does not provide the Windows native helper’s guarantees.
 - **Local-only telemetry & IPC:** Timing logs write locally to `runs/`; desktop history and routines encrypt via DPAPI (`~/.skyfall/workspace.sqlite`) on Windows; MCP HTTP binds only to `127.0.0.1` with a bearer token.
 
@@ -354,13 +379,13 @@ Report security issues privately; see [SECURITY.md](SECURITY.md).
 ## FAQ
 
 **Do I need an API key?**
-No. **Try demo** / `fake:demo` runs offline on synthetic screens, and local Ollama / LM Studio / vLLM endpoints run without cloud keys.
+No. **Try demo** and `skyfall demo` run offline on generated screens, and local Ollama / LM Studio / vLLM endpoints run without cloud keys.
 
 **Where are my API keys stored?**
 In **Windows Credential Manager** (Windows workspace), **login Keychain** (macOS app), or your **process environment variables** (CLI / headless clients). Keys are never logged or saved to plaintext config files.
 
 **Will Skyfall move my mouse unexpectedly?**
-Only in **Drive** mode, which requires explicit selection/consent and yields immediately when you touch the mouse/keyboard or press **Esc twice**. `Preview`/`Dry-run` and `Guide` never post input, and `Background` uses UI Automation / Accessibility without moving your pointer.
+Foreground input requires **Drive** or standalone `skyfall run --live`. `Preview`/`Dry-run` and `Guide` never post input, and `Background` uses UI Automation / Accessibility without moving your pointer.
 
 **Why does `chatgpt:` not appear on Windows?**
 Codex CLI provider checks rely on POSIX file ownership verification and are restricted to macOS and Linux (`src/skyfall/providers/chatgpt.py`).
@@ -370,7 +395,15 @@ No. The Skyfall macOS installer (`Skyfall-macOS.dmg`) targets Apple silicon. Int
 
 ## Contributing
 
-Automated tests run offline with simulated capture/input (`make test` on macOS, `pytest` + `scripts/ci/gate.py` cross-platform, and `cargo test` in `clients/`). Real hardware checks (Windows WGC + UIA, macOS ScreenCaptureKit + SwiftUI, Linux X11/Wayland) are documented in [CONTRIBUTING.md](CONTRIBUTING.md), [docs/SMOKE_CHECKLIST.md](docs/SMOKE_CHECKLIST.md), and [AUDIT.md](AUDIT.md).
+Start with the [contributor guide](CONTRIBUTING.md), [architecture](ARCHITECTURE.md) and [protocol](protocol/skyfall-protocol.v1.json). From an activated virtual environment, run the quick-start regression tests or the full Python suite.
+
+```sh
+python -m pip install -e ".[dev,desktop]"
+python -m pytest tests/test_cli_demo.py tests/test_doctor_ping.py tests/test_replay.py
+python -m pytest -p no:cacheprovider
+```
+
+The tests use simulated input and capture. Check the [hardware smoke checklist](docs/SMOKE_CHECKLIST.md) and [audit](AUDIT.md) for platform-specific verification. For a bug report, include the OS, Skyfall version, mode and a minimal task with fictional data. Report security issues [privately](SECURITY.md).
 
 ## License
 
