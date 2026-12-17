@@ -354,7 +354,7 @@ Only in **Drive** mode, which requires explicit selection/consent and yields imm
 Codex CLI provider checks rely on POSIX file ownership verification and are restricted to macOS and Linux (`src/skyfall/providers/chatgpt.py`).
 
 <a id="intel-mac"></a>**Are Intel Macs supported?**
-No — v0.2.0 targets Apple silicon only (`Skyfall-macOS.dmg`; newer `cryptography` wheels require building from source on Intel Mac with Rust + OpenSSL 3 and remain untested).
+No. The Skyfall macOS installer (`Skyfall-macOS.dmg`) targets Apple silicon. Intel Macs are untested and may require building `cryptography` from source with Rust and OpenSSL 3.
 
 ## Contributing
 
