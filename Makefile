@@ -148,6 +148,12 @@ e2e-linux: venv
 # Linux x86_64 only: builds .scratch/appimage/Skyfall-x86_64.AppImage. Never publishes.
 appimage-linux:
 	clients/linux/packaging/build-appimage.sh
+	mkdir -p dist
+	cp .scratch/appimage/Skyfall-x86_64.AppImage dist/Skyfall-linux-x86_64.AppImage
+
+.PHONY: msi-windows
+msi-windows:
+	pwsh -NoProfile -File scripts/build_windows.ps1
 
 test-macos:
 	app/scripts/test.sh

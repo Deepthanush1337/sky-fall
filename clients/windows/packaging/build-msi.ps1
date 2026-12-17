@@ -55,11 +55,12 @@ $CargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $HOME ".c
 $PreviousRustFlags = $env:RUSTFLAGS
 try {
   $env:RUSTFLAGS = "--remap-path-prefix=$Root=skyfall --remap-path-prefix=$CargoHome=cargo"
-  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p skyfall-windows --bin skyfall-windows
+  cargo build --locked --release --manifest-path (Join-Path $Root "clients\Cargo.toml") -p skyfall-windows --bin skyfall-windows --bin skyfall-surface
   if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 } finally {
   $env:RUSTFLAGS = $PreviousRustFlags
 }
+Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\skyfall-surface.exe") -Destination (Join-Path $Stage "bin")
 Copy-Item -LiteralPath (Join-Path $Root "clients\target\release\skyfall-windows.exe") -Destination (Join-Path $Stage "bin")
 
 Write-Host "2/4 python.org embeddable Python $PythonVersion, checked and signed"
@@ -190,7 +191,7 @@ Get-ChildItem -LiteralPath $SitePackages -Recurse -Filter "direct_url.json" | Re
 # Leave out what the brain never runs, as PRUNE_SITE in scripts\dmg_brain.py
 # does for the DMG. setuptools only builds the brain above: its unsigned cli
 # and gui launchers would ship, and distutils-precedence.pth would run at every
-# brain start, even under -I. Of pywin32 the brain uses only what mcp imports
+# brain start, even under -I. Of pywin32 we keep the desktop bindings and what mcp imports
 # (mcp\os\win32\utilities.py: pywintypes, win32api, win32con, win32job), so
 # Pythonwin, COM, ISAPI, the service host, demos, tests, headers and the other
 # extension modules go. The import check below proves what stays still loads.
@@ -203,7 +204,7 @@ foreach ($Pattern in @("setuptools", "setuptools-*.dist-info", "_distutils_hack"
     $Pruned += $Item.Name
   }
 }
-$Win32Keep = @("win32api.pyd", "win32job.pyd", "_win32sysloader.pyd")
+$Win32Keep = @("win32api.pyd", "win32job.pyd", "_win32sysloader.pyd", "win32gui.pyd", "win32process.pyd", "win32cred.pyd", "win32crypt.pyd")
 $Win32Dir = Join-Path $SitePackages "win32"
 if (-not (Test-Path -LiteralPath (Join-Path $Win32Dir "win32api.pyd"))) { throw "pywin32's win32\win32api.pyd is missing: its layout changed" }
 foreach ($Item in @(Get-ChildItem -LiteralPath $Win32Dir -File | Where-Object $PeFilter | Where-Object { $Win32Keep -notcontains $_.Name }) +
@@ -227,7 +228,9 @@ if ($LASTEXITCODE -ne 0) { throw "the bundled brain does not import" }
 # What mcp needs of the pruned pywin32 (Job Objects for stdio child processes).
 & $Python -I -B -c "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('pywin32 ok')"
 if ($LASTEXITCODE -ne 0) { throw "pywin32 as pruned does not import" }
-# The launchers: skyfall.cmd (the Start menu entry) starts the brain through
+& $Python -I -B -c "import win32gui, win32process, win32cred, win32crypt, sounddevice, onnx_asr, onnxruntime, skyfall.desktop.window; from skyfall.desktop.native import surface_binary; assert surface_binary()"
+if ($LASTEXITCODE -ne 0) { throw "the desktop client or native capture bridge is missing" }
+# The launchers: skyfall.cmd (the terminal preview) starts the brain through
 # skyfall-brain.cmd and asks for tasks; bin\skyfall-brain.cmd runs that one
 # from PATH, which holds only bin\ (public #1105). cmd.exe runs them, so no
 # new program ships. Written with CRLF line ends: cmd can miss a `goto` label

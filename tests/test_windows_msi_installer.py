@@ -45,7 +45,8 @@ def test_a_start_menu_entry_runs_the_launcher():
     assert len(menu) == 1
     (comp,) = menu[0].findall(f"{W}Component")
     (link,) = comp.findall(f"{W}Shortcut")
-    assert link.get("Name") == "Skyfall" and link.get("Target") == "[INSTALLFOLDER]skyfall.cmd"
+    assert link.get("Name") == "Skyfall" and link.get("Target") == r"[INSTALLFOLDER]brain\python\pythonw.exe"
+    assert link.get("Arguments") == "-I -B -m skyfall desktop"
     assert link.get("WorkingDirectory") == "INSTALLFOLDER"
     key = comp.find(f"{W}RegistryValue")
     assert key.get("KeyPath") == "yes" and key.get("Root") == "HKCU"  # ICE43
@@ -149,10 +150,14 @@ def test_the_build_pins_the_ui_extension_and_passes_the_license():
     assert "{\\rtf1\\ansi" in SCRIPT and ".Replace('{', '\\{').Replace('}', '\\}')" in SCRIPT
 
 
-def test_no_new_program_ships_for_the_start_menu():
-    # The only program the build copies in is the client; cmd.exe runs the launchers.
+def test_only_the_two_rust_clients_are_copied_in():
     copied = re.findall(r"Copy-Item -LiteralPath \(Join-Path [^)]*\"([^\"]+\.exe)\"\)", SCRIPT)
-    assert copied == ["clients\\target\\release\\skyfall-windows.exe"]
+    assert copied == [r"clients\target\release\skyfall-surface.exe", r"clients\target\release\skyfall-windows.exe"]
+    assert "bar.mode.currentText()=='Preview'" in CHECK
+    assert (
+        "import win32gui, win32process, win32cred, win32crypt, sounddevice, onnx_asr, onnxruntime, skyfall.desktop.window"
+        in SCRIPT
+    )
     assert 'foreach ($Launcher in @("skyfall.cmd", "skyfall-brain.cmd", "bin\\skyfall-brain.cmd"))' in SCRIPT
     assert '($Text -replace "`r?`n", "`r`n")' in SCRIPT, "launchers are written with CRLF"
 
@@ -235,7 +240,10 @@ def test_ci_and_release_install_check_and_remove_the_msi():
 def test_only_what_the_brain_runs_is_shipped():
     for name in ('"setuptools"', '"_distutils_hack"', '"distutils-precedence.pth"', '"pythonwin"', '"win32comext"'):
         assert name in SCRIPT, name
-    assert '$Win32Keep = @("win32api.pyd", "win32job.pyd", "_win32sysloader.pyd")' in SCRIPT
+    assert (
+        '$Win32Keep = @("win32api.pyd", "win32job.pyd", "_win32sysloader.pyd", "win32gui.pyd", "win32process.pyd", "win32cred.pyd", "win32crypt.pyd")'
+        in SCRIPT
+    )
     # The build proves the pruned pywin32 still loads what mcp imports.
     assert "import pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities" in SCRIPT
     prune = SCRIPT.index("$Win32Keep")

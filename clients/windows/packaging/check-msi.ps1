@@ -7,7 +7,7 @@
   installs the MSI silently and checks:
   - Apps and features lists Skyfall (an uninstall entry named Skyfall, with
     its version and the uninstall command);
-  - the Start menu entry "Skyfall" points at skyfall.cmd in the install folder;
+  - the Start menu entry "Skyfall" launches the isolated Qt desktop;
   - the installed files are there, and the installed brain imports, with the
     parts of pywin32 that mcp uses;
   - bin\ is on the machine PATH, and skyfall-brain.cmd and skyfall-windows.exe
@@ -65,7 +65,7 @@ if ($Entry.Publisher -ne "Skyfall") { throw "Apps and features: publisher '$($En
 if (-not ($Entry.UninstallString -match "MsiExec\.exe")) { throw "Apps and features: no uninstall command ($($Entry.UninstallString))" }
 Write-Host "Apps and features: $($Entry.DisplayName) $($Entry.DisplayVersion)"
 
-foreach ($f in @("skyfall.cmd", "skyfall-brain.cmd", "bin\skyfall-brain.cmd", "bin\skyfall-windows.exe", "brain\python\python.exe", "LICENSE.txt")) {
+foreach ($f in @("skyfall.cmd", "skyfall-brain.cmd", "bin\skyfall-brain.cmd", "bin\skyfall-windows.exe", "bin\skyfall-surface.exe", "brain\python\pythonw.exe", "brain\python\python.exe", "LICENSE.txt")) {
   if (-not (Test-Path -LiteralPath (Join-Path $InstallDir $f))) { throw "missing after install: $f" }
 }
 
@@ -107,7 +107,8 @@ if ($Launcher -match "[^\r]`n") { throw "skyfall.cmd was installed with LF-only 
 
 if (-not (Test-Path -LiteralPath $Shortcut)) { throw "no Start menu entry at $Shortcut" }
 $Link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
-$Want = Join-Path $InstallDir "skyfall.cmd"
+$Want = Join-Path $InstallDir "brain\python\pythonw.exe"
+if ($Link.Arguments -ne "-I -B -m skyfall desktop") { throw "incorrect desktop arguments" }
 if ($Link.TargetPath -ne $Want) { throw "the Start menu entry points at '$($Link.TargetPath)', expected '$Want'" }
 Write-Host "Start menu: Skyfall -> $($Link.TargetPath)"
 
@@ -115,6 +116,8 @@ $Python = Join-Path $InstallDir "brain\python\python.exe"
 & $Python -I -B -c "import skyfall.cli, pywintypes, win32api, win32con, win32job, mcp.os.win32.utilities; print('installed brain imports')"
 if ($LASTEXITCODE -ne 0) { throw "the installed brain does not import" }
 
+& $Python -I -B -c "from skyfall.desktop.window import Workspace, QApplication; from skyfall.desktop.native import surface_binary; app=QApplication([]); bar=Workspace(); assert surface_binary() and bar.mode.currentText()=='Preview'; bar.close()"
+if ($LASTEXITCODE -ne 0) { throw "installed desktop failed the Preview smoke test" }
 Write-Host "uninstall"
 Invoke-Msiexec @("/x", "`"$Msi`"", "/qn", "/norestart", "/l*v", "`"$(Join-Path $Logs 'uninstall.log')`"")
 if (Get-AppsEntry) { throw "Apps and features still lists Skyfall after uninstall" }

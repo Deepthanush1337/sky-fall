@@ -77,7 +77,7 @@ dependencies = [
 [project.optional-dependencies]
 # Live microphone input. Not needed for --voice-file.
 voice = ["sounddevice==0.5.6"]
-# Native Windows workspace, kept out of the headless brain and its installers.
+# Native Windows workspace, included in the MSI only.
 desktop = ["PySide6-Essentials==6.10.2", "shiboken6==6.10.2"]
 # On-device speech-to-text (audio/local_speech.py), about 121 MB. Not in the
 # default dependencies: Skyfall.dmg's brain ships with these pins (hashed in
