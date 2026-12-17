@@ -46,6 +46,14 @@ NO_RUNTIME = (
 )
 
 
+if sys.platform == "win32":
+    UNSUPPORTED = "On-device speech needs Python 3.12 or 3.13. Create a virtual environment with py -3.13 -m venv .venv."
+    NO_RUNTIME = (
+        "On-device speech is not part of this brain (the local-stt extra). "
+        'From the Skyfall folder run .venv\\Scripts\\python -m pip install -e ".[local-stt]"'
+    )
+
+
 class LocalSpeechError(RuntimeError):
     """The local model cannot run. The message is for the user.
 
@@ -362,7 +370,12 @@ class Model:
         if len(wave) < RATE // 10:
             return ""
         # The loaded model is shared. Override its default only for this utterance.
-        options = {"language": language_hint} if language_hint in MODELS[self.spec].languages else self.options
+        from .stt import normalize_language
+
+        hint = normalize_language(language_hint)
+        options = self.options
+        if hint and (hint in MODELS[self.spec].languages or self.spec.startswith("whisper:")):
+            options = {"language": hint}
         return str(self.asr.recognize(wave, sample_rate=RATE, **options)).strip()
 
 

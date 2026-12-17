@@ -187,7 +187,10 @@ class DesktopClient:
         table = None
         meta = {}
         if self.surface:
-            packets = await self.surface.exchange()
+            try:
+                packets = await self.surface.exchange()
+            except TimeoutError:
+                raise RuntimeError("Windows protected capture timed out. No unfiltered frame was shared.") from None
             payload = next(p for p in packets if isinstance(p, bytes))[HEADER.size :]
             meta = next(p["data"] for p in packets if isinstance(p, dict) and p["type"] == "media.frame.meta")
             table = next((p["data"] for p in packets if isinstance(p, dict) and p["type"] == "ax.elements"), None)
@@ -512,9 +515,16 @@ class DesktopClient:
 
     async def listen(self):
         s = self.s
+        from ..instant import youtube_request
+
+        # The explicit music route emits one gated URL launch, with no
+        # pixel coordinates. Keep the initial protected frame and receive
+        # the acknowledgement without blocking on unrelated desktop scans.
+        media = youtube_request(s.task) if s.mode == "drive" and not s.target and not s.recipe else None
+        launch_only = bool(media and media[1])
         refresh = self.clock.now() + 0.25
         while not s.stop.stopped:
-            if self.clock.now() >= refresh and not s.demo:
+            if self.clock.now() >= refresh and not s.demo and not launch_only:
                 await self.capture()
                 refresh = self.clock.now() + 0.25
             try:
@@ -528,6 +538,8 @@ class DesktopClient:
             if kind == "computer.commands":
                 for item in d["cmds"]:
                     try:
+                        if launch_only and (self.mutations or not item["line"].startswith('open "https://www.youtube.com/')):
+                            raise RuntimeError("Only one YouTube launch is allowed for this request.")
                         observed = await self.apply(item)
                     except verify.Transition as exc:
                         s("  PAUSED " + str(exc))

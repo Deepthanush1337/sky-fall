@@ -389,10 +389,18 @@ impl Capture for WinCapture {
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
-            let (img, rect) = self.monitor_stream(display)?;
-            let mut img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
-            protect(&mut img, plan.region, None)?;
-            return self.encode(img, None);
+            // Drop unstable frames locally. A transient popup should not
+            // permanently terminate the helper, and no input is retried.
+            for _ in 0..3 {
+                let before = visible_windows(plan.region)?;
+                let (img, rect) = self.monitor_stream(display)?;
+                let mut img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+                protect(&mut img, plan.region, None, &before)?;
+                if visible_windows(plan.region)? == before {
+                    return self.encode(img, None);
+                }
+            }
+            return Err("privacy: window layout changed during capture".into());
         };
         // Private mode: only the bound instance's own windows, each from its
         // own capture item. Anything missing fails closed.
@@ -443,51 +451,113 @@ impl Capture for WinCapture {
             })
             .collect();
         let mut img = frame::composite(plan.region, &layers);
-        protect(&mut img, plan.region, Some(target))?;
+        protect(&mut img, plan.region, Some(target), &[])?;
         self.encode(img, Some(target))
     }
 }
 
-fn protect(img: &mut Bgra, region: [f64; 4], target: Option<TargetBinding>) -> Result<(), String> {
+fn visible_windows(region: [f64; 4]) -> Result<Vec<winlist::RawWindow>, String> {
+    let windows = probe::raw_windows();
+    if windows.is_empty() {
+        return Err("privacy: cannot enumerate windows".into());
+    }
+    Ok(windows
+        .into_iter()
+        .filter(|w| w.on_screen() && intersect(region, w.rect()).is_some())
+        .collect())
+}
+
+fn protect(
+    img: &mut Bgra,
+    region: [f64; 4],
+    target: Option<TargetBinding>,
+    windows: &[winlist::RawWindow],
+) -> Result<(), String> {
     use skyfall_client_core::{backend::Accessibility, firewall};
     let policy = firewall::Policy::load()?;
     let size = [img.width, img.height];
     let mut masks = policy.mapped(region, size);
-    let mut apps = std::collections::HashSet::new();
+    let mut apps: HashMap<TargetBinding, Vec<[i64; 4]>> = HashMap::new();
     if let Some(t) = target {
-        apps.insert(t);
+        apps.insert(t, Vec::new());
     } else {
-        for w in probe::raw_windows().into_iter().filter(|w| w.on_screen()) {
-            let (pid, _) = winlist::owner(&w);
+        for w in windows {
+            let (pid, _) = winlist::owner(w);
+            let bounds = firewall::map(w.rect(), region, size);
             if let Some(start_time) = probe::start_time(pid) {
-                apps.insert(TargetBinding { pid, start_time });
+                apps.entry(TargetBinding { pid, start_time }).or_default().push(bounds);
+            } else if policy.apps.is_empty() {
+                masks.push(bounds);
             } else {
-                masks.push(firewall::map(w.rect(), region, size));
+                return Err("privacy: cannot check app exclusions".into());
             }
         }
     }
     let scan = target.is_some() || policy.scan;
     let mut reader = super::ax::WinAx::for_masks(scan)?;
-    for app in apps {
-        let path = probe::image_path(app.pid).ok_or("privacy: cannot identify process")?;
+    for (app, bounds) in apps {
+        let Some(path) = probe::image_path(app.pid) else {
+            if target.is_some() || !policy.apps.is_empty() {
+                return Err("privacy: cannot identify process".into());
+            }
+            masks.extend(bounds);
+            continue;
+        };
         let name = path.rsplit('\\').next().ok_or("privacy: missing image name")?;
         if policy.deny(name) {
             return Err("privacy: excluded app in capture".into());
         }
-        {
-            let nodes = reader.tree(app, region, size)?;
-            if nodes.is_empty() || probe::start_time(app.pid) != Some(app.start_time) {
+        let inspected = reader.tree(app, region, size).and_then(|nodes| {
+            if nodes.is_empty() {
                 return Err("capture: cannot verify protected fields".into());
             }
             if scan {
-                firewall::masks(&nodes, &mut masks)?;
+                firewall::masks(&nodes, &mut masks)
             } else {
-                firewall::password_masks(&nodes, &mut masks)?;
+                firewall::password_masks(&nodes, &mut masks)
             }
+        });
+        if probe::start_time(app.pid) != Some(app.start_time) {
+            return Err("privacy: process changed during capture".into());
         }
+        apply_inspection(inspected, target.is_some(), bounds, &mut masks)?;
     }
     for r in masks {
         img.mask(r)?;
     }
     Ok(())
+}
+
+fn apply_inspection(
+    result: Result<(), String>,
+    private: bool,
+    bounds: Vec<[i64; 4]>,
+    masks: &mut Vec<[i64; 4]>,
+) -> Result<(), String> {
+    if let Err(reason) = result {
+        // A partial UIA tree cannot prove that any window of this
+        // process is safe. Cover all of them, including owned popups.
+        if private || bounds.is_empty() {
+            return Err(reason);
+        }
+        masks.extend(bounds);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_scan_masks_all_app_windows_and_keeps_pins() {
+        let mut masks = vec![[0, 0, 10, 10]];
+        let windows = vec![[30, 30, 100, 100], [200, 200, 50, 50]];
+        let failure = Err("privacy: incomplete accessibility tree".to_string());
+        apply_inspection(failure.clone(), false, windows.clone(), &mut masks).unwrap();
+        assert_eq!(masks[0], [0, 0, 10, 10]);
+        assert_eq!(&masks[1..], windows.as_slice());
+        assert!(apply_inspection(failure.clone(), true, windows, &mut masks).is_err());
+        assert!(apply_inspection(failure, false, vec![], &mut masks).is_err());
+    }
 }

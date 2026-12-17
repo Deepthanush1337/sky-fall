@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines"],
+  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "routines.local"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -187,11 +187,12 @@
         "role": {"type": "string", "minLength": 1, "maxLength": 64},
         "label": {"type": "string", "minLength": 1, "maxLength": 200},
         "word": {"type": "integer", "minimum": 1, "maximum": 512},
-        "phrase": {"type": "boolean", "const": true, "description": "For a Search template only, use the validated public query beginning at word 2."}
+        "automation_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "phrase": {"type": "boolean", "const": true, "description": "Use a public Search phrase or a Fields phrase starting at the given word, separated by |."}
       },
       "oneOf": [
         {"properties": {"action": {"const": "plan"}}, "maxProperties": 1},
-        {"properties": {"action": {"enum": ["press", "focus", "plan"]}}, "required": ["role", "label"], "maxProperties": 3},
+        {"properties": {"action": {"enum": ["press", "focus", "plan"]}}, "required": ["role", "label"], "maxProperties": 4, "not": {"anyOf": [{"required": ["word"]}, {"required": ["phrase"]}]}},
         {"properties": {"action": {"const": "type"}}, "required": ["role", "label", "word"]}
       ]
     },

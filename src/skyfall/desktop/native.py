@@ -141,7 +141,9 @@ class Surface:
         return cls(proc)
 
     async def exchange(self, event=None):
-        async with self.lock, asyncio.timeout(8):
+        # Cold WGC startup and a large UIA privacy scan can take several
+        # seconds. Never retry an input or extend its acknowledgement limit.
+        async with self.lock, asyncio.timeout(20 if event is None else 8):
             raw = b"capture" if event is None else json.dumps(event, allow_nan=False).encode()
             self.process.stdin.write(raw + b"\n")
             await self.process.stdin.drain()
@@ -279,7 +281,9 @@ async def launch(name, stop):
     if stop.stopped:
         raise RuntimeError("Stopped before launch.")
     subprocess.Popen(argv, close_fds=True, shell=False, cwd=str(Path(argv[0]).parent))
-    until = time.monotonic() + 7
+    # A cold browser can take longer than an already-running desktop app.
+    # Keep the check within the wire's 30-second command deadline.
+    until = time.monotonic() + (20 if name.startswith(("https://", "http://")) else 7)
     while not stop.stopped and time.monotonic() < until:
         await asyncio.sleep(0.08)
         token, path = foreground()

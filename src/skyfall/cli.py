@@ -100,6 +100,7 @@ def _config_from_args(args) -> Config:
         "local_ocr": getattr(args, "local_ocr", None),
         "use_landmarks": getattr(args, "landmarks", None),
         "goal_check": getattr(args, "goal_check", None),
+        "review_provider": getattr(args, "review_provider", None),
         "review_clicks": getattr(args, "review_clicks", None),
     }
     extra = {"app_provider": args.app_provider} if getattr(args, "app_provider", None) else {}
@@ -933,6 +934,7 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
 
     try:
         provider = get_provider(cfg.provider, cfg)
+        reviewer = get_provider(cfg.review_provider, cfg) if cfg.review_clicks and cfg.review_provider else None
     except ConfigError:
         raise
     except (ValueError, ImportError) as exc:
@@ -1050,6 +1052,7 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
         ),
     )
 
+    brain.reviewer = reviewer
     monitor = None
     if not args.no_tap:
         from .act.interrupt import UserInputMonitor
@@ -1579,6 +1582,7 @@ def build_parser() -> argparse.ArgumentParser:
     for parser in (r, serve):
         parser.add_argument("--landmarks", action=argparse.BooleanOptionalAction, help="number visual controls")
         parser.add_argument("--goal-check", action=argparse.BooleanOptionalAction, help="check for unsaved changes")
+        parser.add_argument("--review-provider", help="vision provider:model receiving unmarked frames and tasks with --review-clicks")
         parser.add_argument("--review-clicks", action=argparse.BooleanOptionalAction,
                             help="require a second vision call for pixel clicks")
     serve.add_argument("--host", default="127.0.0.1")

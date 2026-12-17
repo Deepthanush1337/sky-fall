@@ -47,16 +47,55 @@ def _search_field(el: dict) -> bool:
     return SafetyGate.fast_field(el) and (el["role"] == "AXSearchField" or "search" in element_name(el).casefold())
 
 
+def _public_field(el: dict) -> bool:
+    """Only explicitly supported, visibly named inputs. Check every live alias."""
+    if _search_field(el):
+        return True
+    if el.get("role") != "field":
+        return False
+    field = {**el, "role": "AXTextField"}
+    if str(field.get("id", "")).isdecimal():
+        field.pop("id")
+    return element_name({**field, "id": ""}).casefold() in {
+        "city",
+        "country",
+        "category",
+        "product",
+        "project",
+        "filter",
+        "keyword",
+        "keywords",
+        "destination",
+        "origin",
+        "department",
+        "subject",
+        "title",
+    } and SafetyGate.fast_field(field)
+
+
 def _word(request: str, index: int | None, phrase: bool = False) -> str:
     words = request.split()
     if type(index) is not int or not 1 <= index <= len(words):
         raise ValueError("invalid routine word")
-    # Demonstration templates use a dedicated Search prefix. Other recorded
-    # requests retain their original single-token indexing.
+    # Keep legacy Search templates. Multi-field templates address the first
+    # word after each separator, which is forbidden in user input.
     if phrase:
-        if index != 2 or not request.startswith("Search "):
+        if request.startswith("Fields "):
+            if index < 2 or (index != 2 and words[index - 2] != "|"):
+                raise ValueError("invalid field reference")
+            parts = request[7:].split(" | ")
+            offset = 2
+            for part in parts:
+                if offset == index:
+                    query = part
+                    break
+                offset += len(part.split()) + 1
+            else:
+                raise ValueError("invalid field reference")
+        elif index == 2 and request.startswith("Search "):
+            query = request[7:]
+        else:
             raise ValueError("invalid search template")
-        query = request[7:]
         if (
             not _public_line(query, 96)
             or query != query.strip()
@@ -65,7 +104,7 @@ def _word(request: str, index: int | None, phrase: bool = False) -> str:
             or re.search(r"(?i)sk-|ghp_|AIza|bearer ", query)
             or not fast_name_ok("Search " + re.sub(r"\d", " ", query))
         ):
-            raise ValueError("Enter a short public search phrase without secrets.")
+            raise ValueError("Enter a short public phrase without secrets.")
         return query
     word = words[index - 1]
     if len(word) > 40 or not word.isalpha() or not fast_name_ok(word):
@@ -88,11 +127,14 @@ class Step:
     label: str = ""
     word: int | None = None
     phrase: bool = False
+    automation_id: str = ""
 
     def payload(self) -> dict:
         if self.action == "plan" and not self.role:
             return {"action": "plan"}
         result: dict[str, Any] = dict(action=self.action, role=self.role, label=self.label)
+        if self.automation_id:
+            result["automation_id"] = self.automation_id
         if self.word is not None:
             result["word"] = self.word
             if self.phrase:
@@ -114,10 +156,14 @@ class Step:
             raise RoutineError(f"{where}: the label must be 1-200 printable characters with nothing secret in it")
         if "phrase" in data and (action != "type" or data["phrase"] is not True):
             raise RoutineError(f"{where}: invalid search phrase")
-        step = cls(action, role, label, data.get("word"), data.get("phrase", False))
+        aid = data.get("automation_id", "")
+        if "automation_id" in data and not _public_line(aid, 128):
+            raise RoutineError(f"{where}: invalid control ID")
+        step = cls(action, role, label, data.get("word"), data.get("phrase", False), aid)
         if action == "type":
-            if not _search_field({"role": role, "title": label}):
-                raise RoutineError(f"{where}: {label!r} is not a search field, so a typed word cannot be replayed")
+            check = _public_field if step.phrase and request.startswith("Fields ") else _search_field
+            if not check({"role": role, "title": label, "id": aid}):
+                raise RoutineError(f"{where}: {label!r} is not a supported public field")
             try:
                 _word(request, step.word, step.phrase)
             except ValueError as exc:
@@ -132,13 +178,25 @@ class Step:
             raise RoutineError(f"{where}: {detail}")
         return step
 
-    def resolve(self, table: ElementTable, request: str) -> Command | None:
+    def resolve(self, table: ElementTable, request: str, *, confirm_rename: bool = False) -> Command | None:
         """Rebuild an element command for exactly one enabled target in this frame."""
         if self.action == "plan" or table.truncated:
             return None
         matches = [
             (n, el) for n, el in table.elements.items() if el["role"] == self.role and element_name(el) == self.label
         ]
+        if self.automation_id:
+            matches = [
+                (n, el)
+                for n, el in table.elements.items()
+                if el["role"] == self.role and el.get("id") == self.automation_id
+            ]
+            # A unique ID can survive a label change. The desktop client
+            # must confirm that change before posting input.
+            if len(matches) != 1 or not _public_line(element_name(matches[0][1]), 200):
+                return None
+            if not confirm_rename and element_name(matches[0][1]) != self.label:
+                return None
         if len(matches) != 1:
             return None
         n, el = matches[0]
@@ -146,7 +204,8 @@ class Step:
             return None
         line = f"{self.action} #{n}"
         if self.action == "type":
-            if not _search_field(el):
+            check = _public_field if self.phrase and request.startswith("Fields ") else _search_field
+            if not check(el):
                 return None
             line += " " + quote(_word(request, self.word, self.phrase))
         cmd = parse_line(line, width=table.width, height=table.height, elements=table)

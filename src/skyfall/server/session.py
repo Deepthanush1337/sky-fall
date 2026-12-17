@@ -500,7 +500,11 @@ class Session:
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
-        if self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS:
+        if (
+            "routines.local" not in self.capabilities
+            and self.warming is None
+            and split_spec(self.cfg.provider)[0] in WARM_VENDORS
+        ):
             self.warming = asyncio.create_task(self.warm_provider())
 
     async def warm_provider(self):
@@ -1020,6 +1024,9 @@ class Session:
                 guide=guide,
                 platform=self.platform,
                 app_client=not self.local,
+                windows_launch="windows.editor" in self.capabilities
+                and not self.target_app
+                and self.mode in ("drive", "dry-run"),
                 background=self.mode == "background",
                 private_drive=self.mode == "drive" and self.capture_mode == "app" and bool(self.target_app),
                 # Drawing is a client feature: only a client that says it
@@ -1034,6 +1041,8 @@ class Session:
                 goal_check=getattr(cfg, "goal_check", False),
             ),
         )
+        if planning and model is None and cfg.review_clicks and cfg.review_provider:
+            b.reviewer = get_provider(cfg.review_provider, cfg)
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
             b.hints.append(BACKGROUND_HINT)
         if planning and self.draw_notes:
@@ -1131,6 +1140,15 @@ class Session:
                 app=app,
                 ocr=getattr(self.cfg, "local_ocr", False),
             )
+            if (
+                user
+                and "windows.editor" in self.capabilities
+                and (mode or self.mode) == "drive"
+                and not self.target_app
+                and (media := instant.youtube_request(text))
+                and media[1]
+            ):
+                intent = instant.Intent("youtube", text=media[0])
             if intent is not None and (intent.kind != "notepad" or "windows.editor" in self.capabilities):
                 return self.start_instant(text, intent, mode, decider, user=user)
         if not routine or "windows.editor" not in self.capabilities:
@@ -1254,6 +1272,10 @@ class Session:
                         if result is None:
                             if self.guard_tripped() or self.stopping:
                                 raise ValueError("capture stopped")
+                            if "routines.local" in self.capabilities:
+                                raise ValueError(
+                                    "Local replay stopped. Check the next control and re-record if it changed. No model was contacted."
+                                )
                             if "windows.editor" in self.capabilities and (
                                 scripted(self.cfg.provider) or not routines.has_key(self.cfg, self.cfg.provider)
                             ):
@@ -1369,6 +1391,15 @@ class Session:
         try:
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
+                unclear_song = False
+                if intent.kind == "youtube":
+                    from ..youtube import resolve
+
+                    video = await resolve(intent.text)
+                    if self.guard_tripped() or self.stopping:
+                        raise instant.InstantError("Stopped before opening YouTube.")
+                    unclear_song = video is None
+                    intent = instant.Intent("open", text=video or intent.text)
                 b = self.brain(decider=decider, model=NoModel())
                 # Frames held by the app: the newest is from before the hold.
                 if (why := await b._wait_frames()) is not None:
@@ -1414,6 +1445,8 @@ class Session:
                     lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
                 await b.raw(lines)
+                if unclear_song and b.timings and not b.timings[-1].extra.get("error"):
+                    await self.emit("say", text="I opened search results. Which song and artist did you mean?")
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
             self.tasks.note("instant: " + "; ".join(b.confirmed), t.id)
             if failed or len(b.timings) < len(lines):

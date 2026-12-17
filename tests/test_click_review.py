@@ -66,11 +66,30 @@ def test_save_check_reads_local_ocr_and_focus(monkeypatch):
     brain, _, _, _ = make("", goal_check=True, local_ocr=True, dry_run=False)
     brain.task = "Save the report"
 
-    async def scan(*args, **kwargs):
+    readers = []
+
+    async def scan(reader, *args, **kwargs):
+        readers.append(reader)
         return [TextBox("未保存", 1, 2, 3, 4)]
 
     monkeypatch.setattr(OcrReader, "scan", scan)
     assert asyncio.run(brain._goal_save_unsaved())
+    assert asyncio.run(brain._goal_save_unsaved())
+    assert len(readers) == 2 and readers[0] is readers[1]
     brain.cfg.local_ocr = False
     brain.client_focus = lambda: {"title": "Unsaved changes"}
     assert asyncio.run(brain._goal_save_unsaved())
+
+
+def test_review_uses_configured_second_provider_and_vetoes_mismatch():
+    from skyfall.providers.fake import FakeProvider
+
+    cfg = _config_from_args(
+        build_parser().parse_args(["serve", "--review-clicks", "--review-provider", "ollama:review"])
+    )
+    assert cfg.review_provider == "ollama:review"
+    brain, planner, backend, _ = make("click 300 200", review_clicks=True, max_turns=1)
+    brain.reviewer = FakeProvider(script=["[5,5]"])
+    asyncio.run(brain.run("Click File"))
+    assert len(brain.reviewer.calls) == 1 and len(planner.calls) == 1
+    assert not backend.posted

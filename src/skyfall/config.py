@@ -127,6 +127,7 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # screen scanning on or pick subprocess language flags.
         "local_ocr",
         "review_clicks",
+        "review_provider",
         "goal_check",
         "use_landmarks",
         "ocr_language",
@@ -308,6 +309,7 @@ class Config:
     landmark_outline: bool = False
     goal_check: bool = True
     review_clicks: bool = False
+    review_provider: str = ""
 
     key_envs: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_KEY_ENVS.items()})
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))

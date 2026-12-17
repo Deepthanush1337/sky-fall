@@ -200,6 +200,7 @@ class BrainConfig:
     # the drawing layer into capture). The prompt says which marks are its own.
     draw_visible: bool = False
     # The Skyfall app client runs the lines: it can `open "Name"` (prompt.py).
+    windows_launch: bool = False
     app_client: bool = False
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
@@ -402,6 +403,8 @@ class Brain:
         frame_ready: Callable[[Frame], bool] | None = None,
     ):
         self.provider = provider
+        self.reviewer = None
+        self._save_ocr = None
         # (reason, brain time the hold was reported) while the client holds
         # screen frames, else None (server/session.py). No turn plans on, and
         # no done is judged from, a frame that arrived before the hold.
@@ -1403,7 +1406,7 @@ class Brain:
                 if (
                     self._frames_held_now()
                     or self._stopping()
-                    or not await agrees(self.provider, self.task, frame, cmd, self.ring.newest)
+                    or not await agrees(self.reviewer or self.provider, self.task, frame, cmd, self.ring.newest)
                     or self._frames_held_now()
                 ):
                     assessed = Verdict("deny", "independent click review did not confirm the target")
@@ -1814,6 +1817,7 @@ class Brain:
             platform=self.cfg.platform,
             language=self.cfg.language,
             app_client=self.cfg.app_client,
+            windows_launch=self.cfg.windows_launch,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
@@ -2329,7 +2333,9 @@ class Brain:
             from ..grounding.ocr import OcrReader
 
             try:
-                boxes = await OcrReader().scan(
+                if self._save_ocr is None:
+                    self._save_ocr = OcrReader()
+                boxes = await self._save_ocr.scan(
                     frame.jpeg, self.cfg.ocr_language, width=frame.width, height=frame.height
                 )
                 texts.extend(box.text for box in boxes)

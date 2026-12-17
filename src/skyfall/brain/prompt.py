@@ -258,6 +258,7 @@ def system_prompt(
     platform: str | None = None,
     language: str = "",
     app_client: bool = False,
+    windows_launch: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
 ) -> str:
@@ -281,6 +282,14 @@ def system_prompt(
     """
     platform = resolve_platform(platform)
     prompt = _guide_prompt(platform, draw) if guide else _platform_prompt(platform)
+    if windows_launch and app_client and not guide and platform == "windows":
+        prompt = prompt.replace(
+            _WINDOWS_SHORTCUTS.splitlines()[0],
+            '- Launch apps with open "Notepad", open "Calculator", open "Paint", open "Chrome", open "Edge", '
+            'open "Firefox" or open "VS Code". Open sites with open "https://www.youtube.com/". '
+            "Never use press win, Start search or alt+tab to launch. End the turn after open and inspect the new frame. "
+            "If the app is unsupported, ask the user to open it.",
+        ).replace("wait MS ", 'open "Name" or open "https://example.com"\nwait MS ', 1)
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1

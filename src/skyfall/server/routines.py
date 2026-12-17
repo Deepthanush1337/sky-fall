@@ -137,8 +137,8 @@ async def _replay(brain, routine: Routine) -> RunResult | None:
         frame = brain.ring.newest()
         if not table or not frame or table.frame_seq != frame.seq or not table.fits(frame.width, frame.height):
             return None
-        cmd = step.resolve(table, routine.request)
-        if cmd is None and "windows.editor" in session.capabilities:
+        cmd = step.resolve(table, routine.request, confirm_rename="routines.local" in session.capabilities)
+        if cmd is None and "windows.editor" in session.capabilities and "routines.local" not in session.capabilities:
             if has_key(session.cfg, session.cfg.provider) and not scripted(session.cfg.provider):
                 cmd = await locate(session.brain(planning=True).provider, step, frame, table, routine.request)
                 if (

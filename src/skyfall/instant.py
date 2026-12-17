@@ -271,6 +271,55 @@ def _quoted(s: str) -> str | None:
     return None
 
 
+WINDOWS_SITES = {
+    "youtube": "https://www.youtube.com/",
+    "you tube": "https://www.youtube.com/",
+    "youtube music": "https://music.youtube.com/",
+    "google": "https://www.google.com/",
+    "gmail": "https://mail.google.com/",
+    "github": "https://github.com/",
+    "google maps": "https://maps.google.com/",
+    "google drive": "https://drive.google.com/",
+}
+
+
+def windows_request(text: str) -> str:
+    """Remove a spoken salutation only before an explicit command."""
+    return _POLITE.sub("", re.sub(r"^(?:hello|halo|hi|hey)[, !]+", "", text.strip(), flags=re.I))
+
+
+def youtube_request(text: str) -> tuple[str, bool] | None:
+    """Return a fixed-origin search URL and whether playback was requested."""
+    from urllib.parse import urlencode
+    from .redact import redact
+
+    if withdrawn(text) or not text.isprintable():
+        return None
+    request = windows_request(text).rstrip(" .?!")
+    match = re.fullmatch(
+        r"(?:(?:open|launch|start|go to)\s+)?you\s*tube(?:\.com)?[, ]+(?:and\s+)?(?:then\s+)?"
+        r"(play|search(?: for)?|find)\s+(.+)",
+        request,
+        re.I,
+    ) or re.fullmatch(r"(play|search(?: for)?|find)\s+(.+?)\s+on\s+you\s*tube", request, re.I)
+    if not match:
+        return None
+    query = match[2].strip()
+
+    if (
+        not query
+        or len(query) > 140
+        or redact(query) != query
+        or re.search(
+            r"(?i)\b(?:and (?:then|send|type|open|delete|post|share)|do not|don't|cancel|stop|instead|password|passcode)\b|https?://",
+            query,
+        )
+    ):
+        return None
+    url = "https://www.youtube.com/results?" + urlencode({"search_query": query})
+    return url, match[1].casefold() == "play"
+
+
 def match(
     text: str,
     *,
@@ -298,6 +347,17 @@ def match(
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
     request = _POLITE.sub("", text.strip())
+    if platform == "windows":
+        spoken = windows_request(text)
+        if re.match(r"^(?:open|start|launch|go to)\s+", spoken, re.I):
+            request = re.sub(r"^(?:start|launch|go to)\s+", "open ", spoken, flags=re.I)
+        if (media := youtube_request(text)) and not media[1]:
+            return Intent("open", text=media[0])
+        if site := re.fullmatch(r"open\s+(?:the\s+)?(.+?)(?:\s+app)?[.?!]*", request, re.I):
+            if url := WINDOWS_SITES.get(site[1].casefold()):
+                return Intent("open", text=url)
+        if re.fullmatch(r"open\s+[\w .-]+\?", request, re.I):
+            request = request[:-1]
     if please := _PLEASE_SUFFIX.search(request):
         request = request[: please.start()].rstrip().removesuffix(",")
     if platform == "windows" and (

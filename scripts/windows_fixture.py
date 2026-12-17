@@ -22,8 +22,7 @@ async def display_password_mask(screen, region):
             x, y = region[0] - screen.x, region[1] - screen.y
 
             def extrema(top):
-                box = (round((x + 130) * sx), round((y + top) * sy),
-                       round((x + 365) * sx), round((y + top + 10) * sy))
+                box = (round((x + 130) * sx), round((y + top) * sy), round((x + 365) * sx), round((y + top + 10) * sy))
                 assert 0 <= box[0] < box[2] <= image.width and 0 <= box[1] < box[3] <= image.height
                 return image.crop(box).convert("L").getextrema()
 
@@ -102,8 +101,17 @@ async def routine():
             await child.close()
 
         for mode in ("dry-run", "background"):
-            s = Session(Config(), "ollama:local", "run Look up", 1, mode == "background", print, mode=mode, target=app)
-            s.recipe = teach.materialize(entry, "Sunset Ridge 2026")
+            s = Session(
+                Config(),
+                "openai:unused",
+                "run Look up",
+                1,
+                mode == "background",
+                print,
+                mode=mode,
+                target=app,
+                recipe=teach.materialize(entry, "Sunset Ridge 2026"),
+            )
             s.controls = entry["controls"]
             s.select_screen(screen)
             with patch.object(_http, "client", side_effect=AssertionError("unexpected provider request")):

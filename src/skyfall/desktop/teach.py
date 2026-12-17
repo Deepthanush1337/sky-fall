@@ -2,10 +2,11 @@
 
 import asyncio
 import time
+from dataclasses import replace
 
 from ..commands import element_name, element_dialog
 from ..elements import parse_table
-from ..tasks.routines import MAX_STEPS, Routine, Step, _search_field, _public_line
+from ..tasks.routines import MAX_STEPS, Routine, Step, _search_field, _public_field, _public_line, _word
 from . import native
 
 
@@ -38,9 +39,10 @@ class Recorder:
         el = hits[0]
         info = describe(el, table)
         field = el["role"] in ("field", "AXTextField", "AXSearchField")
-        if field and not _search_field(el):
-            raise ValueError("Only named, non-sensitive search fields can take a variable.")
+        if field and not _public_field(el):
+            raise ValueError("Choose a named search or supported public field such as City or Category.")
         step = Step.read(dict(action="focus" if field else "press", role=el["role"], label=info["name"]), "Search term")
+        step = replace(step, automation_id=info["automation_id"])
         if step.resolve(table, "Search term") is None:
             raise ValueError("Ambiguous control. Recording discarded.")
         self.steps.append(step)
@@ -51,13 +53,18 @@ class Recorder:
         if not self.field:
             return
         info, old = self.field
-        hits = [e for e in table.elements.values() if _search_field(e) and describe(e, table) == info]
+        hits = [e for e in table.elements.values() if _public_field(e) and describe(e, table) == info]
         if len(hits) == 1 and hits[0].get("value") and hits[0]["value"] != old:
-            self.steps[-1] = Step("type", info["role"], info["name"], 2)
+            self.steps[-1] = replace(self.steps[-1], action="type", word=2, phrase=True)
             self.field = None
 
     def finish(self, name):
-        data = Routine("Search term", self.target, tuple(self.steps)).payload()
+        fields = [s for s in self.steps if s.word]
+        search = len(fields) == 1 and _search_field({"role": fields[0].role, "title": fields[0].label})
+        template = "Search term" if search or not fields else "Fields " + " | ".join(["term"] * len(fields))
+        slots = iter(range(2, 2 * len(fields) + 1, 2))
+        steps = tuple(replace(s, word=next(slots)) if s.word else s for s in self.steps)
+        data = Routine(template, self.target, steps).payload()
         if not _public_line(name, 60):
             raise ValueError("Use a short public routine name.")
         return dict(name=name, plan=Routine.read(data).payload(), controls=self.descriptors)
@@ -65,11 +72,29 @@ class Recorder:
 
 def materialize(entry, term):
     plan = Routine.read(entry["plan"])
-    request = "Search " + term if any(s.word for s in plan.steps) else entry["name"]
+    fields = [s for s in plan.steps if s.word]
+    if isinstance(term, str):
+        values = [term] if fields else []
+    else:
+        values = list(term)
+    if len(values) != len(fields):
+        raise ValueError("Provide one public phrase for each field.")
+    for value in values:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Enter a public phrase for each field.")
+        _word("Search " + value, 2, True)
+    request = entry["name"]
+    if values:
+        request = (
+            "Fields " + " | ".join(values)
+            if len(values) > 1 or plan.request.startswith("Fields ")
+            else "Search " + values[0]
+        )
     payload = plan.payload()
-    for step in payload["steps"]:
-        if step["action"] == "type":
-            step["phrase"] = True
+    index = 2
+    for step, value in zip((s for s in payload["steps"] if s["action"] == "type"), values, strict=True):
+        step.update(phrase=True, word=index)
+        index += len(value.split()) + 1
     return dict(name=entry["name"], plan=Routine.read({**payload, "request": request}).payload())
 
 
