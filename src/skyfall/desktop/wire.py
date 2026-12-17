@@ -38,6 +38,35 @@ def proof_ok(token, nonce, data):
     )
 
 
+def crop_frame_to_area(
+    payload: bytes,
+    geometry: DisplayGeometry,
+    area: tuple[int, int, int, int],
+    jpeg_quality: int = 80,
+) -> tuple[bytes, DisplayGeometry]:
+    """Crop an already-captured/redacted JPEG frame to global rect `area`."""
+    ix = max(geometry.x, float(area[0]))
+    iy = max(geometry.y, float(area[1]))
+    ir = min(geometry.x + geometry.width_pt, float(area[0] + area[2]))
+    ib = min(geometry.y + geometry.height_pt, float(area[1] + area[3]))
+    iw = ir - ix
+    ih = ib - iy
+    if iw < 32 or ih < 32:
+        raise RuntimeError("Selected area is outside the chosen display.")
+    with Image.open(BytesIO(payload)) as im:
+        sx = im.width / max(1.0, geometry.width_pt)
+        sy = im.height / max(1.0, geometry.height_pt)
+        px0 = max(0, min(im.width - 1, round((ix - geometry.x) * sx)))
+        py0 = max(0, min(im.height - 1, round((iy - geometry.y) * sy)))
+        px1 = max(px0 + 1, min(im.width, round((ir - geometry.x) * sx)))
+        py1 = max(py0 + 1, min(im.height, round((ib - geometry.y) * sy)))
+        crop = im.crop((px0, py0, px1, py1)).convert("RGB")
+        buf = BytesIO()
+        crop.save(buf, "JPEG", quality=jpeg_quality)
+    cropped_geom = DisplayGeometry(geometry.display_id, ix, iy, iw, ih, 1)
+    return buf.getvalue(), cropped_geom
+
+
 class DesktopClient:
     def __init__(self, s, ws):
         self.s, self.ws = s, ws
@@ -178,11 +207,14 @@ class DesktopClient:
             payload = buf.getvalue()
         if self.real:
             self.source.check()
-        with Image.open(BytesIO(payload)) as im:
-            w, h = im.size
         self.seq += 1
         if meta and meta["seq"] != self.seq:
             raise RuntimeError("Capture sequence changed.")
+        if getattr(s, "area", None) and not s.target and not s.demo:
+            payload, geometry = crop_frame_to_area(payload, geometry, s.area, jpeg_quality=s.cfg.jpeg_quality)
+            meta["region"] = [round(geometry.x), round(geometry.y), round(geometry.width_pt), round(geometry.height_pt)]
+        with Image.open(BytesIO(payload)) as im:
+            w, h = im.size
         self.frames[self.seq] = Frame(payload, w, h, self.clock.now(), self.seq, geometry)
         self.frames.pop(self.seq - 80, None)
         if s.stop.stopped:

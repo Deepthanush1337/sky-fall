@@ -51,7 +51,7 @@ After setup, double-click **`Skyfall.cmd`** to launch the floating bar (or insta
   - **Background:** Acts inside one chosen app via UI Automation (`Invoke`, `Value`, `Toggle`, `SelectionItem`, `SetFocus`) without moving your pointer.
   - **Drive:** Types and clicks like a person (`15 ms/char` paced `SendInput`, 1,000-character limit per line, per-character modifier/takeover/foreground guards, floating `Cancel` / `Now` confirmation pill with exact `(HWND, PID)` focus restoration, and instant `Esc` twice stop). Elevated windows remain protected by Windows UIPI.
   - **Guide:** Draws click-through screen annotations (`box`, `circle`, `ellipse`, `arrow`, `step`, `label`, `point`) and markdown `answer` cards via a transparent overlay without acting.
-- **Single-app capture, Privacy Firewall & DPAPI routines:** Under **Share**, pick **Entire display** or a single running app powered by `skyfall-surface.exe` (`Windows.Graphics.Capture` + `IsPassword` UI Automation blackout before JPEG encoding). Under **Privacy**, configure **never-share apps**, **pinned redact regions**, and **local secret-pattern masking** (`sk-`, `ghp_`, `AIza`, `bearer`, card numbers). Under **History**, use **Record routine** to teach deterministic workflows replayed offline via UI Automation (DPAPI-encrypted in `~/.skyfall/workspace.sqlite`).
+- **Single-app capture, Privacy Firewall & DPAPI routines:** Under **Share**, pick **Entire display** or a single running app powered by `skyfall-surface.exe` (`Windows.Graphics.Capture` + `IsPassword` UI Automation blackout before JPEG encoding). Use **Select area** to restrict full-screen sharing and clicks to a dragged screen rectangle (`Esc` cancels), and toggle **Local OCR labels**, **Visual landmarks**, or **Save check** in **Controls**. Under **Privacy**, configure **never-share apps**, **pinned redact regions**, and **local secret-pattern masking** (`sk-`, `ghp_`, `AIza`, `bearer`, card numbers). Under **History**, use **Record routine** to teach deterministic workflows replayed offline via UI Automation (DPAPI-encrypted in `~/.skyfall/workspace.sqlite`).
 
 See [SECURITY.md](SECURITY.md), [clients/windows/README.md](clients/windows/README.md), and [docs/SMOKE_CHECKLIST.md](docs/SMOKE_CHECKLIST.md).
 
@@ -306,12 +306,16 @@ erase [@ID | X Y W H] | clear
 | `scroll up / down [N]`, `scroll down a bit` | `scroll` at pointer or screen center |
 | `next tab`, `previous tab` | `press control+tab`, `press control+shift+tab` |
 | `zoom in`, `zoom out` | `press ctrl+=` / `ctrl+-` (Windows/Linux) or `cmd+=` / `cmd+-` (macOS) |
-| `find`, `reload`, `new tab`, `undo`, `go back/forward` | Browser/editor shortcuts (`ctrl+...` on Win/Linux, `cmd+...` on macOS) |
+| `scroll to top`, `scroll to bottom` | Jump to top or bottom (`control+home/end` or `cmd+up/down`) |
+| `find`, `reload`, `new tab`, `reopen closed tab`, `undo`, `go back/forward` | Browser/editor shortcuts (`ctrl+...` on Win/Linux, `cmd+...` on macOS) |
+| `select all`, `make bold/italic/underline`, `clear marks` | Editor selection/formatting chords or clear screen annotations |
+| `click\|circle\|highlight\|mark "<label>"`, `find "<label>" then type "<text>"` | Zero-token AX first, then local OCR (`local_ocr = true`; fails closed on 0 or >1 matches) |
 | `press ctrl+t`, `press return` | `press ...` |
 | `click`, `double click`, `right click` | Click at pointer |
 | `type hello`, `open Notepad`, `open example.com` | Quoted text or verified app / normalized HTTPS URL through `SafetyGate` |
 | `Open Notepad and type Hello` (Windows) | Opens Notepad, starts a fresh blank tab, verifies empty editor, then types |
 | `again`, `a little more` | Repeats the last scroll (or half of it) within 15 seconds |
+| Trailing `never mind`, `scratch that`, `cancel that`, `forget it`, `wait no` | Cancels withdrawn utterances before running any command or calling a model |
 
 ## What leaves your computer
 

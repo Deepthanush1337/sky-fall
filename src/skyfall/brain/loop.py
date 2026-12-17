@@ -23,6 +23,7 @@ from ..act.focus import FrontApp, bring_to_front
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
 from .. import draw
+from ..capture.landmarks import annotate_landmarks
 from ..commands import (
     GUIDE_VERBS,
     MAX_LABEL_CHARS,
@@ -59,6 +60,7 @@ from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
 from ..platforms import resolve_platform
+from .goal_check import requires_save, visible_save_status
 from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
 
@@ -212,6 +214,10 @@ class BrainConfig:
     # the system, reach another app or copy the whole screen. Refused here
     # like Background's, with the rest of that turn.
     private_drive: bool = False
+    # Set-of-Mark visual landmarks & save-receipt goal check (all opt-in).
+    use_landmarks: bool = False
+    landmark_outline: bool = False
+    goal_check: bool = False
 
 
 # macOS chords loginwindow handles even when posted to one app's process
@@ -1707,6 +1713,19 @@ class Brain:
                 f"Zooms from the previous turn use pixel bounds (left, top, right, bottom). {zooms}."
             )
         cursor_px = self._cursor_px(frame)
+        landmark_text = None
+        landmark_jpeg = None
+        if self.cfg.use_landmarks and not self._frames_held_now():
+            lm = await asyncio.to_thread(annotate_landmarks, frame.jpeg, outline=self.cfg.landmark_outline)
+            if lm is not None and lm.points:
+                landmark_jpeg = lm.jpeg
+                if self.space == NORM1000:
+                    landmark_text = " ".join(
+                        f"{p.index:02d}:({round(p.x * 1000 / max(1, frame.width))},{round(p.y * 1000 / max(1, frame.height))})"
+                        for p in lm.points
+                    )
+                else:
+                    landmark_text = lm.summary()
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
         parts = dict(
             task=self.task,
@@ -1725,6 +1744,7 @@ class Brain:
             space=self.space,
             elements=table.lines(self.space) if table else None,
             elements_truncated=bool(table and table.truncated),
+            landmarks=landmark_text,
             guide=self.cfg.guide,
             app_notes=self.app_notes.for_app(self.notes_app()) if self.app_notes else None,
         )
@@ -1734,7 +1754,10 @@ class Brain:
             **{**parts, "hints": [h for h in self.hints if h not in self.private_hints], "app_notes": None}
         )
         self.feedback = []
-        images = list(frames) + self.extra_images
+        images = list(frames)
+        if landmark_jpeg is not None and images:
+            images[-1] = replace(images[-1], jpeg=landmark_jpeg)
+        images = images + self.extra_images
         self.extra_images = []
         prompt = system_prompt(
             self.space,
@@ -1971,14 +1994,44 @@ class Brain:
         return False
 
     async def _replan_watch(self, request_t: float) -> None:
-        """Mid-stream stale-plan detection: an unexpected screen change (not
-        right after our own action) triggers a `needs_replan` question."""
+        """Mid-stream stale-plan detection: focus/display drift or an unexpected
+        screen change triggers `needs_replan` or immediate re-plan."""
         checked_seq = 0
         base = self.ring.newest()  # what the planner was shown
+        base_front = self._plan_app
+        base_fg = base.meta.get("foreground") if base is not None else None
+        base_disp = base.meta.get("display") if base is not None else None
         while True:
             await asyncio.sleep(0.1)
+            if base_front is not None:
+                fg = await self.front_bundle()
+                if (
+                    fg is not None
+                    and fg != base_front
+                    and (self._last_dispatch_t is None or self.clock.now() - self._last_dispatch_t >= 1.0)
+                ):
+                    self.print(f"focus drifted during turn ({base_front} -> {fg}): stopping this turn")
+                    self._log("replan_drift", kind="app", was=base_front, now=fg)
+                    self.feedback.append(f"Foreground app changed ({fg}); re-plan from the new screenshot.")
+                    self.interrupt("focus_drift")
+                    return
             f = self.ring.newest()
-            if f is None or not f.changed or f.t <= request_t or f.seq <= checked_seq:
+            if f is None or f.t <= request_t or f.seq <= checked_seq:
+                continue
+            if base is not None and (
+                (f.width, f.height) != (base.width, base.height)
+                or (base_disp is not None and f.meta.get("display") is not None and f.meta.get("display") != base_disp)
+                or (
+                    base_fg is not None and f.meta.get("foreground") is not None and f.meta.get("foreground") != base_fg
+                )
+            ):
+                if self._last_dispatch_t is None or f.t - self._last_dispatch_t >= 1.0:
+                    self.print("display or active window changed mid-turn: stopping this turn")
+                    self._log("replan_drift", frame_seq=f.seq, kind="frame")
+                    self.feedback.append("Display or active window changed mid-turn; re-plan from the new screenshot.")
+                    self.interrupt("focus_drift")
+                    return
+            if not f.changed:
                 continue
             if self._last_dispatch_t is not None and f.t - self._last_dispatch_t < 1.0:
                 continue
@@ -2171,6 +2224,35 @@ class Brain:
             return None
         return f'"{self._opened}" is not in front (the frontmost app is "{front}")'
 
+    async def _goal_save_unsaved(self) -> bool:
+        """True when a save-sensitive task finishes with an unsaved indicator visible."""
+        if not self.cfg.goal_check or self.cfg.dry_run or not requires_save(self.task):
+            return False
+        texts: list[str] = []
+        frame = self.ring.newest()
+        table = (
+            self.elements.for_frame(frame.width, frame.height)
+            if self.elements is not None and frame is not None
+            else self.table
+        )
+        if table is not None:
+            for el in table.elements.values():
+                for key in ("title", "label", "value", "ancestor", "dialog"):
+                    val = el.get(key)
+                    if isinstance(val, str) and val.strip():
+                        texts.append(val.strip())
+        if self.client_focus is not None:
+            try:
+                focus = await self.client_focus()
+                if isinstance(focus, dict):
+                    for key in ("name", "title", "dialog", "document", "value"):
+                        val = focus.get(key)
+                        if isinstance(val, str) and val.strip():
+                            texts.append(val.strip())
+            except Exception:
+                pass
+        return visible_save_status(texts) == "unsaved"
+
     async def _early_done(self) -> float | None:
         """step_done about the whole task on the settled frame."""
         if self._frames_held_now():
@@ -2178,7 +2260,7 @@ class Brain:
         frame = self.ring.newest()
         if frame is None:
             return None
-        if self._app_check():
+        if self._app_check() or await self._goal_save_unsaved():
             return 0.0
         answers = await self._decide(
             [dq.step_done()],
@@ -2197,6 +2279,13 @@ class Brain:
             self.print(f"done refused: {why}")
             self._log("done_check", ok=False, reason=why)
             self.feedback.append(f"You wrote done, but {why}. Check the screen and continue, or say what went wrong.")
+            return 0.0
+        if await self._goal_save_unsaved():
+            self.print("done refused: unsaved indicator is still visible")
+            self._log("done_check", ok=False, reason="unsaved changes still visible")
+            self.feedback.append(
+                "You wrote done, but an unsaved indicator is still visible. Save the document and verify it is saved."
+            )
             return 0.0
         self._verify_held = None
         if self._frames_held_now() and (why := await self._wait_frames()) is not None:
@@ -2395,6 +2484,20 @@ class Brain:
                         continue
                     result.status, result.summary = "unverified", summary
                     result.error = "model said done but its last action changed nothing on screen (no turns left)"
+                    break
+                if not self.cfg.verify_done and await self._goal_save_unsaved():
+                    self.print("done refused: unsaved indicator is still visible")
+                    self._log("done_check", ok=False, reason="unsaved changes still visible")
+                    self.feedback.append(
+                        "You wrote done, but an unsaved indicator is still visible. Save the document and verify it is saved."
+                    )
+                    if self._after_repeat(changes0, result):
+                        break
+                    if turn < self.cfg.max_turns:
+                        self._done_summary = None
+                        continue
+                    result.status, result.summary = "unverified", summary
+                    result.error = "model said done while unsaved changes were still visible (no turns left)"
                     break
                 p = await self._verify_done(summary) if self.cfg.verify_done else None
                 result.verified_p = p

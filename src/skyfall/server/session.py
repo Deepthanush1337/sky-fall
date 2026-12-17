@@ -38,6 +38,7 @@ from ..safety.gate import TypedLine
 from ..tasks import TaskStore
 from ..tasks.routines import Recording
 from ..elements import ElementStore
+from ..grounding.ocr import AmbiguousLabelError, LabelNotFoundError, OcrReader, ax_boxes, resolve_label
 from ..types import Frame
 from .dispatch import DryRunOnly, MissingKey, SessionBrain, WireGate, WireSink, scripted
 from . import routines
@@ -323,6 +324,7 @@ class Session:
         self.ax_windows = []  # target window rects from the last ax.result, frame px
         self.ax_frame = None  # [w, h] of the frame those rects belong to
         self.elements = ElementStore()  # accessibility element tables (ax.elements)
+        self.ocr_reader = OcrReader()
         # Acting modes: earlier tasks and how they ended, oldest first, so
         # "make it bigger" or "go back to the game" means something. Part of
         # the user's Memory: kept only while memory is on (memory.set with
@@ -599,6 +601,9 @@ class Session:
                 # a task runs (a new task would only be refused as busy).
                 failure = "Heard stop. Could not stop the task."
                 await self.stop()
+                return
+            if instant.withdrawn(text):
+                await self.emit("error", code="audio", message="Cancelled: command was withdrawn")
                 return
             if not self.guard_tripped():
                 await self.start(text, user=True)  # spoken by the user
@@ -919,6 +924,9 @@ class Session:
                 # draws (capability `draw`) gets shapes, cards and ink.
                 draw="draw" in self.capabilities and not self.local,
                 draw_visible="draw.visible" in self.capabilities and not self.local,
+                use_landmarks=getattr(cfg, "use_landmarks", False),
+                landmark_outline=getattr(cfg, "landmark_outline", False),
+                goal_check=getattr(cfg, "goal_check", False),
             ),
         )
         if planning and not self.local and self.mode == "background" and resolve_platform(self.platform) == "macos":
@@ -992,6 +1000,9 @@ class Session:
         if not text.strip():
             raise ValueError("empty task")
         self.validate_mode(mode or self.mode)
+        if user and key is None and provider is None and instant.withdrawn(text):
+            await self.emit("error", code="withdrawn", message="Cancelled: command was withdrawn")
+            return None
         routine = None
         if user and key is None and provider is None:
             routine = routines.match(self.routines, text)
@@ -1008,7 +1019,12 @@ class Session:
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
             intent = instant.match(
-                text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
+                text,
+                last_scroll=self.last_scroll,
+                now=self.clock.now(),
+                platform=self.platform,
+                app=app,
+                ocr=getattr(self.cfg, "local_ocr", False),
             )
             if intent is not None and (intent.kind != "notepad" or "windows.editor" in self.capabilities):
                 return self.start_instant(text, intent, mode, decider, user=user)
@@ -1049,6 +1065,7 @@ class Session:
             raise ValueError("invalid frames_held")
         if self.frames_held is None:
             self._frame_generation += 1
+        self.ocr_reader.clear()
         self.frames_held = (reason, self.frames_held[1] if self.frames_held else self.clock.now())
         self._frame_hold = self.frames_held
         self.ring.notify()
@@ -1246,7 +1263,42 @@ class Session:
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: Skyfall needs Screen Recording to act.")
-                lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
+                if intent.kind in ("locate", "locate_type"):
+                    table = (
+                        await self.elements.wait_for(frame.seq, frame.width, frame.height, timeout=0.25)
+                        if self.target_app and not self.local
+                        else None
+                    )
+                    ax = ax_boxes(table)
+                    gesture = "click" if intent.kind == "locate_type" else (intent.button or "click")
+                    try:
+                        lines = resolve_label(intent.text, gesture, ax=ax, width=frame.width, height=frame.height)
+                    except LabelNotFoundError:
+                        try:
+                            ocr_boxes = await self.ocr_reader.scan(
+                                frame.jpeg,
+                                getattr(self.cfg, "ocr_language", "eng"),
+                                width=frame.width,
+                                height=frame.height,
+                            )
+                            lines = resolve_label(
+                                intent.text,
+                                gesture,
+                                ax=ax,
+                                ocr=ocr_boxes,
+                                width=frame.width,
+                                height=frame.height,
+                            )
+                        except (LabelNotFoundError, AmbiguousLabelError, RuntimeError, ValueError) as exc:
+                            raise instant.InstantError(str(exc)) from None
+                    except AmbiguousLabelError as exc:
+                        raise instant.InstantError(str(exc)) from None
+                    if self.frame_hold(frame) is not None:
+                        raise instant.InstantError(self.held_message())
+                    if intent.kind == "locate_type":
+                        lines.append("type " + quote(intent.value))
+                else:
+                    lines = instant.plan(intent, frame.width, frame.height, self.pointer_px(frame))
                 await self.publish_tasks()
                 await b.raw(lines)
             failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
@@ -1507,6 +1559,7 @@ class Session:
 
     async def stop(self, notify=True):
         self.stopping = True
+        self.ocr_reader.clear()
         try:
             cancelled = []
             tools = []
@@ -1548,6 +1601,7 @@ class Session:
             if self.telemetry:
                 cleanup.callback(self.telemetry.close)
             cleanup.callback(self.tasks.close)
+            cleanup.callback(self.ocr_reader.clear)
             if self.capture:
                 cleanup.callback(self.capture.stop)
             cleanup.push_async_callback(self.live_stop, notify=False)

@@ -38,7 +38,7 @@ from ..capture.displays import list_displays
 from ..config import split_spec
 from ..safety.gate import TypedLine
 from . import native
-from .overlay import Approval, Overlay, Pill
+from .overlay import Approval, AreaPicker, Overlay, Pill
 from .store import configuration as load_config, save_key, Store
 from ..redact import redact
 from .handsfree import drive
@@ -260,6 +260,10 @@ class Workspace(Floating):
         self.setup_surface()
         self.pill = Pill()
         self.overlay = Overlay()
+        self.area_picker = AreaPicker()
+        self.area = None
+        self.area_picker.picked.connect(self.set_area)
+        self.area_picker.cancelled.connect(self.area_cancelled)
         self.store = Store()
         self.typed_line = TypedLine()
         self.indicator = Indicator(self.cancel)
@@ -343,7 +347,7 @@ class Workspace(Floating):
             self.refresh_displays()
             self.refresh_apps()
         self.pages.setFixedHeight(
-            min([376, 324, 345, 310][i], max(125, self.screen().availableGeometry().height() - 255))
+            min([438, 324, 345, 310][i], max(125, self.screen().availableGeometry().height() - 255))
         )
         self.panel.show()
         self.result_box.hide()
@@ -506,11 +510,23 @@ class Workspace(Floating):
         self.display.setMinimumContentsLength(8)
         self.display.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.refresh_displays()
+        self.area_button = button("Select area", self.pick_area)
+        self.area_button.setToolTip("Share and act within a chosen rectangle on the selected display")
+        self.clear_area_button = button("Full screen", lambda: self.set_area(None), style="link")
+        self.clear_area_button.hide()
+        self.local_ocr_box = QCheckBox("Local OCR labels")
+        self.local_ocr_box.setToolTip("Click or mark quoted screen labels locally without calling a cloud model")
+        self.landmarks_box = QCheckBox("Visual landmarks")
+        self.landmarks_box.setToolTip("Number candidate screen controls before planner turns")
+        self.goal_check_box = QCheckBox("Save check")
+        self.goal_check_box.setToolTip("Hold done when an unsaved indicator is still visible")
         row(pane, label("Model", "heading"), None, self.provider)
         pane.addWidget(self.model)
         pane.addWidget(self.endpoint)
         row(pane, label("Share"), self.target, button("Refresh", self.refresh_apps, style="link"), None, self.display)
+        row(pane, label("Area"), None, self.area_button, self.clear_area_button)
         row(pane, label("Safety model"), None, self.decider)
+        row(pane, self.local_ocr_box, self.landmarks_box, self.goal_check_box)
         row(
             pane,
             self.secret,
@@ -537,6 +553,9 @@ class Workspace(Floating):
         self.models = dict(MODELS)
         try:
             cfg = load_config()
+            self.local_ocr_box.setChecked(cfg.local_ocr)
+            self.landmarks_box.setChecked(cfg.use_landmarks)
+            self.goal_check_box.setChecked(cfg.goal_check)
             configured = cfg.provider
             # If the default provider has no key, offer an already configured
             # vision model. Sharing still requires explicit endpoint consent.
@@ -555,9 +574,44 @@ class Workspace(Floating):
         self.previous = ""
         self.editor.textChanged.connect(self.mark_previous)
         self.model.textChanged.connect(self.mark_previous)
+        self.display.currentIndexChanged.connect(lambda: self.set_area(None))
         self.display.currentIndexChanged.connect(self.mark_previous)
         self.display.currentIndexChanged.connect(self.mode_changed)
         self.mode.currentIndexChanged.connect(self.mark_previous)
+
+    def pick_area(self):
+        if self.worker:
+            return
+        screen = self.display.currentData()
+        if screen is None:
+            self.refresh_displays()
+            screen = self.display.currentData()
+        if screen is None:
+            self.state.setText("No display")
+            return
+        self.fold()
+        self.hide()
+        self.state.setText("Drag an area · Esc cancels")
+        self.area_picker.open_for(screen)
+
+    def set_area(self, rect):
+        self.area = tuple(int(v) for v in rect) if rect is not None else None
+        if self.area is None:
+            self.area_button.setText("Select area")
+            self.clear_area_button.hide()
+        else:
+            self.area_button.setText(f"Area {self.area[2]}×{self.area[3]}")
+            self.clear_area_button.show()
+        if self.isHidden():
+            self.restore_bar()
+            self.state.setText(f"Area {self.area[2]}×{self.area[3]}" if self.area else "Ready")
+        if hasattr(self, "_demo"):
+            self.mode_changed()
+
+    def area_cancelled(self):
+        if self.isHidden():
+            self.restore_bar()
+        self.state.setText("Ready")
 
     def mark_previous(self):
         if not self.worker and self.log.toPlainText():
@@ -586,6 +640,10 @@ class Workspace(Floating):
             cfg.base_urls["openai-compatible"] = self.endpoint.text().strip()
             if cfg.base_url("openai-compatible") != self.endpoint.text().strip().rstrip("/"):
                 raise ValueError("The configured environment endpoint takes precedence.")
+        if hasattr(self, "local_ocr_box"):
+            cfg.local_ocr = self.local_ocr_box.isChecked()
+            cfg.use_landmarks = self.landmarks_box.isChecked()
+            cfg.goal_check = self.goal_check_box.isChecked()
         return cfg
 
     def store_key(self, *, clear=False):
@@ -671,14 +729,23 @@ class Workspace(Floating):
             )
         if self.target.currentData() and self.mode.currentIndex() == 0:
             tip = "Share the selected app and preview the plan without posting input."
+        single_app = bool(self.target.currentData())
+        if hasattr(self, "area_button"):
+            self.area_button.setVisible(not self._demo)
+            self.area_button.setEnabled(not self._demo and not single_app)
+            self.clear_area_button.setVisible(bool(self.area) and not self._demo and not single_app)
+            self.local_ocr_box.setVisible(not self._demo)
+            self.landmarks_box.setVisible(not self._demo)
+            self.goal_check_box.setVisible(not self._demo)
         self.scope.setText(tip)
         self.go.setToolTip(action + " (Enter)")
         self.go.setAccessibleName(action)
         self.chip.setText("Demo" if self._demo else self.mode.currentText())
+        scope_label = self.display.currentText() or "Select display"
+        if self.area and not single_app:
+            scope_label += f" ({self.area[2]}×{self.area[3]})"
         self.provider_hint.setText(
-            "Offline · Sample screen"
-            if self._demo
-            else f"{self.provider.currentText()}  ·  {self.display.currentText() or 'Select display'}"
+            "Offline · Sample screen" if self._demo else f"{self.provider.currentText()}  ·  {scope_label}"
         )
         self.chip.setToolTip(tip)
 
@@ -1049,6 +1116,7 @@ class Workspace(Floating):
             if decider == "openai":
                 decider = cli.DEFAULT_PING_MODELS["openai"]
             privacy = self.privacy_policy() if not self._demo else {}
+            area = None if (self._demo or target) else self.area
             session = Session(
                 self.current_config(),
                 self.spec(),
@@ -1063,6 +1131,7 @@ class Workspace(Floating):
                 draw=lambda c, f: self.worker.mark.emit(c, f, session.screen),
                 typed_line=self.typed_line,
                 privacy=privacy,
+                area=area,
             )
             session.recipe, session.controls = recipe, controls
             session.voice_model = self.speech.currentData()
@@ -1085,8 +1154,10 @@ class Workspace(Floating):
                 box = QMessageBox(self)
                 box.setWindowTitle("Authorize Drive" if session.live else "Share your screen?")
                 box.setTextFormat(Qt.TextFormat.PlainText)
+                dims = f"{area[2]} × {area[3]}" if area else f"{int(screen.width_pt)} × {int(screen.height_pt)}"
+                target_label = target.name if target else ("Selected area" if area else self.display.currentText())
                 box.setText(
-                    f"Send your task and frames of {target.name if target else self.display.currentText()} ({int(screen.width_pt)} × {int(screen.height_pt)}) to {session.destination} for {session.cfg.provider}?"
+                    f"Send your task and frames of {target_label} ({dims}) to {session.destination} for {session.cfg.provider}?"
                 )
                 if handsfree:
                     box.setWindowTitle("Start Voice Drive?")
@@ -1226,6 +1297,11 @@ class Workspace(Floating):
             self.secret,
             self.speech,
             self.display,
+            self.area_button,
+            self.clear_area_button,
+            self.local_ocr_box,
+            self.landmarks_box,
+            self.goal_check_box,
             self.custom,
             self.install,
             self.editor,
@@ -1289,6 +1365,11 @@ class Workspace(Floating):
             self.secret,
             self.speech,
             self.display,
+            self.area_button,
+            self.clear_area_button,
+            self.local_ocr_box,
+            self.landmarks_box,
+            self.goal_check_box,
             self.custom,
             self.editor,
             self.mic,
@@ -1299,6 +1380,8 @@ class Workspace(Floating):
             self.scan_secrets,
         ]:
             widget.setEnabled(True)
+        self.area_button.setEnabled(not self._demo and self.target.currentData() is None)
+        self.clear_area_button.setVisible(bool(self.area) and not self._demo and self.target.currentData() is None)
         self.reuse.setEnabled(self.history.currentIndex() >= 0)
         self.mode.setEnabled(not self._demo)
         self.go.show()
@@ -1399,6 +1482,7 @@ class Workspace(Floating):
         else:
             self.pill.close()
             self.overlay.close()
+            self.area_picker.close()
             self.indicator.close()
             event.accept()
 

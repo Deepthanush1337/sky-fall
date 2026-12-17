@@ -24,7 +24,9 @@ Run this checklist on real hardware before cutting a release build. Automated un
      - Confirmation pill (`Cancel` / `Now`) appears without stealing focus and restores the exact target `(HWND, PID)` on approval.
      - Pressing `Esc` twice within 1 s stops mid-line and releases any held modifiers.
      - Moving/clicking the mouse or pressing a key mid-run triggers user-takeover stop.
-4. **Local Speech, Credentials & Privacy Firewall:**
+4. **Area Picker, Local OCR Grounding, Landmarks & Privacy Firewall:**
+   - Click **Select area**, drag a rectangle (`>= 32x32 px`), verify capture & overlays stay confined to the crop, test `Esc` cancel, and clear back via **Full screen**.
+   - Toggle **Local OCR labels**, **Visual landmarks**, and **Save check**; verify quoted `click "<Label>"` / `mark "<Label>"` and withdrawn phrases (`"... never mind"`) resolve locally and fail closed on 0 or >1 matches.
    - Save and remove a key in Windows Credential Manager via `Controls`; confirm `skyfall` reads it without writing plaintext files.
    - Configure a `Never-share` app, a `Pinned redact` region, and `Scan UI text for secrets` under `Privacy`; confirm capture refuses when the excluded app is visible and blacks out pinned/secret bounds.
    - Dictate (`Ctrl+D`) and test `Voice Drive` (`Ctrl+Shift+D`) with `whisper:small` or `parakeet:v3`; say `"stop"` to verify clean shutdown.

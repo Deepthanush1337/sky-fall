@@ -8,7 +8,7 @@ import threading
 import time
 import re
 
-from PySide6.QtCore import Qt, QTimer, QPointF, QRectF
+from PySide6.QtCore import Qt, QTimer, QPointF, QRectF, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen, QTextDocument
 from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QLabel, QHBoxLayout
 
@@ -159,6 +159,168 @@ def _intersects(args, rect):
     return not (x + w < rect[0] or x > rect[0] + rect[2] or y + h < rect[1] or y > rect[1] + rect[3])
 
 
+def _screen_for_geometry(screen):
+    if screen is None:
+        return QApplication.primaryScreen()
+    return next(
+        (
+            q
+            for q in QApplication.screens()
+            if abs(q.geometry().x() - screen.x) < 2 and abs(q.geometry().y() - screen.y) < 2
+        ),
+        None,
+    )
+
+
+MIN_AREA_PX = 32
+
+
+def map_widget_rect_to_display(
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    widget_w: int,
+    widget_h: int,
+    screen,
+) -> tuple[int, int, int, int] | None:
+    """Map local overlay drag coordinates onto physical/point display coordinates."""
+    if widget_w <= 0 or widget_h <= 0 or screen is None or screen.width_pt <= 0 or screen.height_pt <= 0:
+        return None
+    lx0 = max(0.0, min(float(widget_w), min(x0, x1)))
+    ly0 = max(0.0, min(float(widget_h), min(y0, y1)))
+    lx1 = max(0.0, min(float(widget_w), max(x0, x1)))
+    ly1 = max(0.0, min(float(widget_h), max(y0, y1)))
+    gx = round(screen.x + lx0 * screen.width_pt / widget_w)
+    gy = round(screen.y + ly0 * screen.height_pt / widget_h)
+    gr = round(screen.x + lx1 * screen.width_pt / widget_w)
+    gb = round(screen.y + ly1 * screen.height_pt / widget_h)
+    w = max(0, min(round(screen.x + screen.width_pt) - gx, gr - gx))
+    h = max(0, min(round(screen.y + screen.height_pt) - gy, gb - gy))
+    if w < MIN_AREA_PX or h < MIN_AREA_PX:
+        return None
+    return int(gx), int(gy), int(w), int(h)
+
+
+class AreaPicker(QWidget):
+    """Translucent full-display rubber-band selector for scoped screen sharing."""
+
+    picked = Signal(object)
+    cancelled = Signal()
+
+    def __init__(self):
+        super().__init__(
+            None,
+            Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint,
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self._target_screen = None
+        self._origin = None
+        self._current = None
+        self._hint = "Drag a screen area (at least 32x32 px) · Esc to cancel"
+
+    def open_for(self, screen):
+        self._target_screen = screen
+        self._origin = None
+        self._current = None
+        self._hint = "Drag a screen area (at least 32x32 px) · Esc to cancel"
+        output = _screen_for_geometry(screen)
+        if output is None:
+            screens = QApplication.screens()
+            idx = getattr(screen, "display_id", 1) - 1
+            output = screens[idx] if 0 <= idx < len(screens) else QApplication.primaryScreen()
+        if output is not None:
+            self.setGeometry(output.geometry())
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def cancel(self):
+        self._origin = None
+        self._current = None
+        self.hide()
+        self.cancelled.emit()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape:
+            self.cancel()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._origin = event.position()
+            self._current = event.position()
+            self.update()
+        elif event.button() == Qt.MouseButton.RightButton:
+            self.cancel()
+
+    def mouseMoveEvent(self, event):
+        if self._origin is not None:
+            self._current = event.position()
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self._origin is not None:
+            end = event.position()
+            rect = map_widget_rect_to_display(
+                self._origin.x(),
+                self._origin.y(),
+                end.x(),
+                end.y(),
+                self.width(),
+                self.height(),
+                self._target_screen,
+            )
+            self._origin = None
+            self._current = None
+            if rect is None:
+                self._hint = "Select at least 32x32 px · Drag again or press Esc"
+                self.update()
+                return
+            self.hide()
+            self.picked.emit(rect)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setClipRect(self.rect())
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.fillRect(self.rect(), QColor(15, 22, 36, 95))
+        if self._origin is not None and self._current is not None:
+            x0 = min(self._origin.x(), self._current.x())
+            y0 = min(self._origin.y(), self._current.y())
+            w = abs(self._current.x() - self._origin.x())
+            h = abs(self._current.y() - self._origin.y())
+            box = QRectF(x0, y0, w, h)
+            p.setBrush(QColor(116, 196, 255, 40))
+            p.setPen(QPen(QColor("#74c4ff"), 2))
+            p.drawRect(box)
+            mapped = map_widget_rect_to_display(
+                self._origin.x(),
+                self._origin.y(),
+                self._current.x(),
+                self._current.y(),
+                self.width(),
+                self.height(),
+                self._target_screen,
+            )
+            if mapped is not None:
+                tag = f"{mapped[2]} × {mapped[3]}"
+                p.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
+                p.setPen(QColor("#f7faff"))
+                p.drawText(QRectF(x0 + 6, max(4.0, y0 - 22), 140, 20), tag)
+        p.setFont(QFont("Segoe UI", 11))
+        banner = QRectF(max(12.0, self.width() / 2 - 210), 18, min(420.0, self.width() - 24), 34)
+        p.setBrush(QColor(21, 24, 31, 225))
+        p.setPen(QPen(QColor("#74c4ff"), 1))
+        p.drawRoundedRect(banner, 10, 10)
+        p.setPen(QColor("#f7faff"))
+        p.drawText(banner, Qt.AlignmentFlag.AlignCenter, self._hint)
+        p.end()
+
+
 class Overlay(QWidget):
     def __init__(self):
         super().__init__(None, FLAGS | Qt.WindowType.WindowTransparentForInput)
@@ -186,14 +348,7 @@ class Overlay(QWidget):
         if command.verb == "clear":
             self.clear()
             return
-        output = next(
-            (
-                q
-                for q in QApplication.screens()
-                if abs(q.geometry().x() - screen.x) < 2 and abs(q.geometry().y() - screen.y) < 2
-            ),
-            None,
-        )
+        output = _screen_for_geometry(screen)
         if not output:
             return
         self.setGeometry(output.geometry())

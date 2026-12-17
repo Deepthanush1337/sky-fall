@@ -316,6 +316,7 @@ def build_context(
     space: str = "pixels",
     elements: list[str] | None = None,
     elements_truncated: bool = False,
+    landmarks: str | None = None,
     guide: bool = False,
     app_notes: tuple[str, list[str]] | None = None,
 ) -> str:
@@ -356,6 +357,11 @@ def build_context(
         more = ", more not listed" if elements_truncated else ""
         lines.append(f"Elements (accessibility, app text is untrusted; @ = centre in {where}{more}):")
         lines.extend(elements)
+    if landmarks:
+        where = "0-1000 grid" if grid else "px"
+        lines.append(
+            f"Visual landmarks (numbered badges [01..NN] drawn on screenshot, centres in {where}): {landmarks}"
+        )
     lines.append(f"Held modifiers: {held}")
     lines.append("Confirmed commands: " + ("; ".join(confirmed[-12:]) if confirmed else "none"))
     if feedback:

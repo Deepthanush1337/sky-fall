@@ -8,6 +8,9 @@
     zoom in | zoom out         -> press cmd+= | press cmd+-   (ctrl on Windows and Linux)
     find | open the find bar | go back | go forward | reload | new tab | undo
     (and Spanish: buscar en esta página, atrás, adelante, recargar, nueva pestaña, deshacer)
+    scroll to top|bottom | select all | reopen closed tab | make bold|italic|underline
+    clear marks                -> press shortcuts or clear screen annotations
+    click|circle|highlight|mark "<label>"  (when local_ocr=True: resolves unique AX/OCR box)
                                -> press cmd+f | cmd+[ | cmd+] | cmd+r | cmd+t | cmd+z
                                   (ctrl+f, alt+left, alt+right, ctrl+r, ctrl+t, ctrl+z off macOS)
                                   all but undo only in a known browser (is_browser)
@@ -89,6 +92,13 @@ _SHORTCUT_PHRASES = {
         r"|(?:recarga|recargar|actualiza|actualizar)(?:\s+(?:la|esta)\s+p[aá]gina)?"
     ),
     "new_tab": r"(?:open\s+)?(?:a\s+)?new\s+tab|(?:abr[ea]\s+)?(?:una\s+)?nueva\s+pesta[nñ]a",
+    "reopen_tab": r"reopen\s+(?:the\s+)?(?:last\s+|closed\s+)?tab|reopen\s+closed\s+tab",
+    "scroll_top": r"(?:scroll|go|jump)\s+to\s+(?:the\s+)?top",
+    "scroll_bottom": r"(?:scroll|go|jump)\s+to\s+(?:the\s+)?bottom",
+    "select_all": r"select\s+all(?:\s+(?:text|of\s+it|everything))?",
+    "bold": r"(?:make\s+(?:this\s+|it\s+)?|toggle\s+)bold|bold\s+(?:that|this|selection)",
+    "italic": r"(?:make\s+(?:this\s+|it\s+)?|toggle\s+)italic|italicize\s+(?:that|this|selection)",
+    "underline": r"(?:make\s+(?:this\s+|it\s+)?|toggle\s+)underline|underline\s+(?:that|this|selection)",
     "undo": r"undo(?:\s+(?:that|it|this))?|deshac(?:er|e)(?:\s+eso)?",
 }
 _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SHORTCUT_PHRASES.items()) + ")$", re.I)
@@ -97,7 +107,7 @@ _SHORTCUT = re.compile("^(?:" + "|".join(f"(?P<{name}>{rx})" for name, rx in _SH
 # in Mail, cmd+f finds in the source, not on a page. They run locally only
 # when the app input goes to is a known browser; anywhere else (or when the
 # brain does not know the app) the phrase goes to the model. Undo is global.
-BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab"})
+BROWSER_ONLY = frozenset({"find", "back", "forward", "reload", "new_tab", "reopen_tab"})
 # Browser app names as the clients report them (macOS localizedName, the
 # Windows and Linux target's name), lowercased, without ".exe".
 _BROWSER_NAMES = frozenset(
@@ -148,8 +158,81 @@ def _shortcut_keys(name: str, platform: str | None) -> tuple[str, ...]:
         return ("cmd", "[") if mac else ("alt", "left")
     if name == "forward":
         return ("cmd", "]") if mac else ("alt", "right")
-    key = {"find": "f", "reload": "r", "new_tab": "t", "undo": "z"}[name]
+    if name == "scroll_top":
+        return ("cmd", "up") if mac else ("control", "home")
+    if name == "scroll_bottom":
+        return ("cmd", "down") if mac else ("control", "end")
+    if name == "reopen_tab":
+        return ("cmd" if mac else "control", "shift", "t")
+    key = {
+        "find": "f",
+        "reload": "r",
+        "new_tab": "t",
+        "undo": "z",
+        "select_all": "a",
+        "bold": "b",
+        "italic": "i",
+        "underline": "u",
+    }[name]
     return ("cmd" if mac else "control", key)
+
+
+_CLEAR_MARKS = re.compile(r"^(?:clear|erase|remove|hide)\s+(?:all\s+|the\s+)?(?:marks|drawings|annotations)$", re.I)
+_QUOTED_SPAN = re.compile(r'"[^"]*"|\'[^\']*\'|“[^”]*”')
+_WITHDRAWN_PHRASES = (
+    "never mind",
+    "nevermind",
+    "forget it",
+    "cancel that",
+    "scratch that",
+    "wait no",
+    "actually no",
+    "disregard",
+    "disregard that",
+    "abort that",
+    "don't do that",
+    "dont do that",
+    "do not do that",
+    "don't click that",
+    "don't open that",
+    "don't type that",
+    "don't send that",
+    "unless you can't",
+    "or never mind",
+)
+
+
+def withdrawn(text: str) -> bool:
+    """True when an utterance withdraws or cancels itself ('never mind', 'scratch that', ...)."""
+    if not isinstance(text, str) or len(text) > MAX_TYPE_CHARS + 64:
+        return False
+    stripped = " ".join(_QUOTED_SPAN.sub(" ", text).split()).rstrip(".!? ")
+    if not stripped:
+        return False
+    low = stripped.lower()
+    return any(low == p or low.endswith((" " + p, "," + p, ";" + p)) for p in _WITHDRAWN_PHRASES)
+
+
+def _clean_locate_label(raw: str, *, allow_on: bool = False) -> str | None:
+    s = raw.strip()
+    if q := _quoted(s):
+        label = " ".join(q.split())
+        return label if 1 <= len(label) <= 64 and label.isprintable() else None
+    if allow_on:
+        s = re.sub(r"^on\s+", "", s, flags=re.I)
+    s = re.sub(r"^(?:the|my)\s+", "", s, flags=re.I)
+    s = re.sub(r"\s+(?:button|link|tab|menu|item|icon|field|box)$", "", s, flags=re.I).strip()
+    if (
+        not s
+        or len(s) > 48
+        or len(s.split()) > 5
+        or not s.isprintable()
+        or s.lower() in {"here", "there", "it", "that", "this", "one", "something", "anything"}
+        or _TASKY.search(s)
+        or _ARTICLE.match(s)
+    ):
+        return None
+    return s
 
 
 _REPEAT = re.compile(
@@ -165,8 +248,9 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | press | click | type | repeat
-    text: str = ""  # open: the name; type: the text
+    kind: str  # open | scroll | press | click | type | repeat | clear | locate | locate_type | notepad
+    text: str = ""  # open: the name; type/locate: label or text
+    value: str = ""  # locate_type: text to type after clicking label
     keys: tuple[str, ...] = ()
     dx: int = 0
     dy: int = 0
@@ -192,6 +276,7 @@ def match(
     now: float | None = None,
     platform: str | None = None,
     app: str | None = None,
+    ocr: bool = False,
 ) -> Intent | None:
     """The instant command `text` asks for, or None (send it to the model).
 
@@ -201,8 +286,12 @@ def match(
     `app` is the app input goes to (the target app, else the frontmost app
     the client reports; None: unknown). Find, back, forward, reload and new
     tab match only when it is a known browser (BROWSER_ONLY).
+    `ocr`: when True, matches short `click|circle|highlight|mark "<label>"` and
+    `find "<label>" then type "<text>"` locally via AX/OCR before calling a model.
     """
     if not isinstance(text, str) or "\n" in text.strip() or len(text) > MAX_TYPE_CHARS + 16:
+        return None
+    if withdrawn(text):
         return None
     # Do this before stripping sentence punctuation: a final dot or ! may
     # belong to the address. Keep multi-part requests on the planner path.
@@ -270,6 +359,8 @@ def match(
                 # bar" must not become `open "find bar"`.
                 return None
             return Intent("press", keys=_shortcut_keys(m.lastgroup, platform))
+        if _CLEAR_MARKS.match(low):
+            return Intent("clear")
 
     if verb == "type" and rest:
         q = _quoted(rest)
@@ -367,6 +458,47 @@ def match(
             return Intent("click", button="right")
         return Intent("click")
 
+    if ocr and len(s) < 256:
+        if (" then " in low or " and " in low) and (" type " in low or " enter " in low or " write " in low):
+            chain = re.match(
+                r"^(?:find|click|select)\s+([^\n]+?)\s+(?:and|then)\s+(?:type|enter|write)\s+(.+)$",
+                s,
+                re.I,
+            )
+            if chain:
+                label = _clean_locate_label(chain.group(1), allow_on=True)
+                raw_body = chain.group(2).strip()
+                qb = _quoted(raw_body)
+                body = qb if qb is not None else raw_body
+                if (
+                    label
+                    and body
+                    and len(body) <= MAX_TYPE_CHARS
+                    and "\n" not in body
+                    and body.isprintable()
+                    and (qb is not None or not (_ARTICLE.match(body) or _TASKY.search(body)))
+                ):
+                    return Intent("locate_type", text=label, value=body)
+        lm = re.match(
+            r"^(double[\s-]+click|right[\s-]+click|click|circle|highlight|mark|point\s+(?:at|to))\s+(.+)$",
+            s,
+            re.I,
+        )
+        if lm:
+            head = lm.group(1).lower()
+            gesture = (
+                "double"
+                if head.startswith("double")
+                else "right"
+                if head.startswith("right")
+                else "point"
+                if head.startswith("point")
+                else head
+            )
+            label = _clean_locate_label(lm.group(2), allow_on=gesture in ("click", "double", "right"))
+            if label:
+                return Intent("locate", text=label, button=gesture)
+
     m = _REPEAT.match(low)
     if m and last_scroll is not None and now is not None:
         t, dx, dy = last_scroll
@@ -409,6 +541,8 @@ def plan(intent: Intent, width: int, height: int, pointer: tuple[int, int] | Non
         return ["type " + quote(intent.text)]
     if k == "notepad":
         return ['open "Notepad"', "press control+n", "type " + quote(intent.text)]
+    if k == "clear":
+        return ["clear"]
     if k == "open":
         if error := link_error(intent.text):
             raise InstantError(error)

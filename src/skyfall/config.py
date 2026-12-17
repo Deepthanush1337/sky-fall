@@ -115,6 +115,10 @@ CWD_CONFIG_UNTRUSTED = frozenset(
         # Sent as-is to OpenAI-compatible servers: on a paid endpoint a higher
         # effort bills more reasoning tokens, so a cloned repo may not raise it.
         "reasoning_effort",
+        # Local OCR subprocesses and language packs: a cloned repo must not turn
+        # screen scanning on or pick subprocess language flags.
+        "local_ocr",
+        "ocr_language",
     }
 )
 
@@ -284,6 +288,13 @@ class Config:
     # model only for the app they are written for. False: never sent. A
     # client can turn them off per session (session.create `app_notes: false`).
     app_notes: bool = True
+
+    # local OCR label grounding, visual landmarks, and completion checks
+    local_ocr: bool = False
+    ocr_language: str = "eng"
+    use_landmarks: bool = False
+    landmark_outline: bool = False
+    goal_check: bool = False
 
     key_envs: dict[str, list[str]] = field(default_factory=lambda: {k: list(v) for k, v in DEFAULT_KEY_ENVS.items()})
     base_urls: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_BASE_URLS))
@@ -557,6 +568,12 @@ def load_config(path: str | Path | None = None, overrides: dict[str, Any] | None
             f"stt_early must be auto, on or off, not {cfg.stt_early!r} (check SKYFALL_STT_EARLY or the config file)"
         )
     cfg.stt_early = early
+    from .grounding.ocr import validate_language
+
+    try:
+        cfg.ocr_language = validate_language(cfg.ocr_language)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from None
     # public #1220: a planner on this computer keeps the safety check and
     # speech-to-text on it too, unless the user named a hosted one.
     from .safety.egress import keep_local

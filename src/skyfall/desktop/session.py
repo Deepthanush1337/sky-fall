@@ -84,6 +84,7 @@ class Session:
         draw=None,
         typed_line=None,
         privacy=None,
+        area=None,
     ):
         from ..safety.gate import TypedLine
 
@@ -94,6 +95,17 @@ class Session:
             raise ValueError("Mode needs explicit consent.")
         if self.mode == "background" and not target:
             raise ValueError("Select an app for Background mode.")
+        if area is not None:
+            if (
+                not isinstance(area, (tuple, list))
+                or len(area) != 4
+                or not all(isinstance(v, int) and not isinstance(v, bool) for v in area)
+                or area[2] < 32
+                or area[3] < 32
+            ):
+                raise ValueError("Selected area must be at least 32x32 px.")
+            area = tuple(int(v) for v in area)
+        self.area = area
         self.target = target
         self.recipe = None
         self.prompt = prompt
