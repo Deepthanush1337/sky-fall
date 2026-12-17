@@ -116,7 +116,10 @@ def test_a_held_key_the_client_names_its_own_way_counts(monkeypatch, platform, r
     as_brain_host(monkeypatch, platform)
     verdicts, asked = wire_check(reported, [line], platform=platform)
     assert verdicts[0].action == "deny" and verdicts[0].reason.startswith(reason), (reported, line, verdicts)
-    assert asked and asked[0][0] == line
+    if line.startswith("type "):
+        assert not asked  # held Control makes text a hard refusal, even before a prompt
+    else:
+        assert asked and asked[0][0] == line
 
 
 def test_reported_names_map_to_the_gate_names(monkeypatch):

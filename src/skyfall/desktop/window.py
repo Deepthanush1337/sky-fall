@@ -12,7 +12,6 @@ from PySide6.QtCore import QAbstractNativeEventFilter, QSize, Qt, QThread, QTime
 from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QGraphicsDropShadowEffect,
     QLayout,
     QApplication,
     QComboBox,
@@ -107,7 +106,7 @@ class Worker(QThread):
         try:
             self.value = self.work()
         except Exception as exc:
-            self.error = redact(str(exc)) or type(exc).__name__
+            self.error = (redact(str(exc)) or type(exc).__name__)[:360]
 
 
 class Prompt(QPlainTextEdit):
@@ -126,11 +125,6 @@ class Prompt(QPlainTextEdit):
 def glass(name, parent=None):
     frame = QFrame(parent)
     frame.setObjectName(name)
-    shade = QGraphicsDropShadowEffect(frame)
-    shade.setBlurRadius(20)
-    shade.setOffset(0, 4)
-    shade.setColor(QColor(15, 25, 50, 55))
-    frame.setGraphicsEffect(shade)
     return frame
 
 
@@ -163,6 +157,24 @@ class Floating(QWidget):
         self.outer.setSpacing(7)
         self.outer.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         self.drag = None
+
+    def paintEvent(self, event):
+        # A QGraphicsDropShadowEffect expands Qt's layered-window dirty rectangle
+        # past the backing store during resize. Draw inside the surface instead.
+        super().paintEvent(event)
+        if not self.isWindow():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for frame in self.findChildren(QFrame, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            radius = {"shell": 28, "panel": 20, "capsule": 16}.get(frame.objectName())
+            if radius is None or frame.isHidden():
+                continue
+            for d in range(10, 0, -1):
+                painter.setBrush(QColor(15, 25, 50, 11 - d))
+                painter.drawRoundedRect(frame.geometry().adjusted(-d, 3 - d, d, 3 + d), radius + d, radius + d)
+        painter.end()
 
     def dock(self, screen=None, origin=None):
         self.outer.activate()

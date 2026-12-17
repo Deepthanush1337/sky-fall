@@ -47,6 +47,10 @@ public struct SessionConfig {
     public var takeoverTolerance: PointerTolerance { pointerTolerance.effective(for: mode) }
     /// Live mode: play the agent's voice (brain -> client PCM). Off for skyfall-client.
     public var speakLive = false
+    /// This client streams the microphone (the app). The command-line client
+    /// streams none, so its overlay never shows Listening: Live sees the
+    /// screen there but hears nothing (public #1182).
+    public var sendsMicrophone = true
     /// Spoken `say` lines (Settings > Voice). nil = silent (skyfall-client default).
     public var speech: SpeechSettings?
     /// The OpenAI key for the optional cloud voice, read only when it is picked.
@@ -154,9 +158,16 @@ public final class ClientSession {
 
     var queue: [WireCommand] = []
     var inFlight: WireCommand?
+    /// Input this session started and has not finished: a command queued or
+    /// running, or a key or mouse button still held. Stop clears all of it.
+    public var inputUnfinished: Bool { inFlight != nil || !queue.isEmpty || !executor.held.isEmpty }
     let work = DispatchQueue(label: "skyfall.exec")
     let axWork = DispatchQueue(label: "skyfall.ax")
     public private(set) var live: LiveState?
+    /// Whether the app's microphone is capturing right now (push to talk
+    /// held, or Live on). The app owns the microphone, so it answers; nil
+    /// counts Live alone. Read on the main thread, where brain events land.
+    public var microphoneOpen: (() -> Bool)?
     lazy var voice = VoicePlayer()
     var lastState: ClientState?
     var lastFocus: (role: String, title: String, context: String)?
@@ -290,6 +301,7 @@ public final class ClientSession {
         }
         connection.connect()
         overlay?.model.onStop = { [weak self] in self?.userStop() }
+        overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
         overlay?.model.onConfirm = { [weak self] id, ok in
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
         }
@@ -310,9 +322,9 @@ public final class ClientSession {
         appObservers.removeAll()
         capturing = true  // no more retries
         capturer?.stop()
-        // Electron apps asked for their accessibility tree go back as they
-        // were: here, not on a capture restart inside the session.
-        if capturer != nil { SecureFieldMask.restoreElectronAccessibility() }
+        // Electron apps and browsers asked for their accessibility tree go
+        // back as they were: here, not on a capture restart inside the session.
+        if capturer != nil { SecureFieldMask.restoreManualAccessibility() }
         tap?.stop()
         stateTimer?.invalidate()
         blankTimer?.invalidate()
@@ -684,6 +696,21 @@ public final class ClientSession {
                                               truncated: truncated ? true : nil))
     }
 
+    /// The label the overlay shows for the brain's `label`. "Listening" is
+    /// the brain's resting label: it sends it between tasks whether or not
+    /// anything is heard. It shows only while this client's microphone is
+    /// capturing, and as idle otherwise (public #1242). A client that
+    /// streams no microphone never shows it (public #1182).
+    static func shownLabel(_ label: String, microphoneOpen: Bool) -> String {
+        !microphoneOpen && label == AgentLabel.listening.rawValue ? AgentLabel.idle.rawValue : label
+    }
+
+    /// This client's microphone is capturing now: the app's answer
+    /// (`microphoneOpen`) when it gives one, else whether Live is on.
+    var microphoneCapturing: Bool {
+        config.sendsMicrophone && (microphoneOpen?() ?? (live != nil))
+    }
+
     /// The frontmost app name the brain may see (it goes into the planner's
     /// context): in Private mode only the target's own name, never another
     /// app's; on the whole screen, whichever app is in front.
@@ -691,6 +718,16 @@ public final class ClientSession {
         guard hasTarget else { return name }
         guard let pid, let targetPID, pid == targetPID else { return nil }
         return name
+    }
+
+    /// The front app's bundle id for client.state, only while a key line
+    /// would go to that same app (`keysPID`: `Executor.targetPID(at: nil)`).
+    /// In Background mode keys go to the app last acted on, which need not be
+    /// in front: a Return for a chat window behind must not borrow the
+    /// exemption of the editor in front. Unknown or over 255 characters: nil.
+    static func reportedBundle(_ bundle: String?, frontPID: pid_t?, keysPID: pid_t?) -> String? {
+        guard let bundle, bundle.count <= 255, let frontPID, let keysPID, frontPID == keysPID else { return nil }
+        return bundle
     }
 
     /// Frames held for a while (SecureFieldMask): the brain pauses until they
@@ -703,7 +740,7 @@ public final class ClientSession {
         framesHeld = why.map { ($0, since) }
         if let why {
             events.log("frames held for \(Int(clock.now() - since)) s: \(why.rawValue)")
-            overlay?.model.showError(why == .noAccess ? "Allow Accessibility to share the screen" : "Screen paused: a password field")
+            overlay?.model.showError(why.overlayText)
         } else {
             events.log("frames flow again")
         }
@@ -743,6 +780,13 @@ public final class ClientSession {
         var s = ClientState(held: executor.held.names, frontmostApp: frontName, pointerX: p.x.rounded(), pointerY: p.y.rounded(),
                             axFocus: focus.map { ($0.role, $0.title) }, focusContext: focus?.context,
                             focusAfterCmd: lastFocusAfter)
+        // Its bundle id under the same rule, and only while keys go to it:
+        // the safety gate lets Return in a text area run only in a short list
+        // of editor apps it names.
+        s.frontmost_bundle = Self.reportedBundle(
+            Self.reportedFrontmost(name: front?.bundleIdentifier, pid: front?.processIdentifier,
+                                   hasTarget: config.isPrivate, targetPID: targetPID),
+            frontPID: front?.processIdentifier, keysPID: executor.targetPID(at: nil))
         s.frames_held = framesHeld?.why.rawValue
         s.frames_held_since = framesHeld?.since
         // Only on change, and the pointer only coarsely, to keep traffic low.
@@ -781,7 +825,7 @@ public final class ClientSession {
                     takeoverPending = false
                     halt(nack: nil)
                 }
-                overlay?.model.setLabel(l.label, detail: l.detail)
+                overlay?.model.setLabel(Self.shownLabel(l.label, microphoneOpen: microphoneCapturing), detail: l.detail)
                 events.label(l)
             }
         case EventType.commands:
@@ -824,7 +868,7 @@ public final class ClientSession {
             if let l = try? env.payload(LiveState.self) {
                 live = l.on ? l : nil
                 if !l.on { voice.flush() }
-                overlay?.model.set(state: l.on ? .listening : .idle)
+                overlay?.model.set(state: l.on && config.sendsMicrophone ? .listening : .idle)
                 if let e = l.error { overlay?.model.showError(e) }
                 events.liveState(l)
             }

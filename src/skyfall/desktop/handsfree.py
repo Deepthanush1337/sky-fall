@@ -13,7 +13,7 @@ from ..audio import local_speech
 from ..audio.sources import mic_chunks
 from ..audio.utterance import clean_transcript, is_stop
 from ..audio.vad import EnergyVAD
-from .session import Session, VOICE_MODEL
+from .session import Session, VOICE_MODEL, transcribe
 
 RATE = 16000
 IDLE_SECONDS = 60
@@ -118,7 +118,7 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
                 if not pcm or stop.stopped:
                     break
                 phase("Transcribing")
-                text = command(await speech.transcribe(pcm, RATE))
+                text = command(await transcribe(speech, pcm, RATE))
                 del pcm
                 if stop.stopped:
                     break

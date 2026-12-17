@@ -176,5 +176,14 @@ async def dictate(
     if cancel.is_set() or not samples:
         return ""
     model = transcriber or local_speech.LocalTranscription(VOICE_MODEL, language)
-    text = await model.transcribe(bytes(samples), rate)
+    text = await transcribe(model, bytes(samples), rate)
     return "" if cancel.is_set() else text.strip()
+
+
+async def transcribe(model, pcm, rate):
+    try:
+        return await model.transcribe(pcm, rate)
+    except (FileNotFoundError, ImportError):
+        raise RuntimeError("Reinstall the model in Voice setup.") from None
+    except (RuntimeError, OSError, ValueError):
+        raise RuntimeError("Speech failed. Check Voice setup.") from None

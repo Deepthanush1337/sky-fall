@@ -80,6 +80,16 @@ class Executor:
         prev: OSEvent | None = None
         count = self.user_event_count if self.live and res.command.verb == "type" else None
         before = count() if count is not None else 0
+        guarded = self.live and res.command.verb == "type" and hasattr(self.backend, "typing_target")
+        target = None
+        if guarded:
+            text = res.command.args["text"]
+            if len(text) > self.backend.type_limit or set(self.held.keys) & {"control", "cmd", "shift", "option"}:
+                res.error = "Windows typing needs released modifiers and at most 1000 characters."
+                res.events.clear()
+                return
+            res.events = [OSEvent("unicode", text=c) for c in text.replace("\r\n", "\n")]
+            deadline = asyncio.get_running_loop().time() + 28
         posted = 0
         for index, ev in enumerate(res.events, 1):
             if self.killswitch.stopped:
@@ -93,6 +103,26 @@ class Executor:
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
                 break
+            if guarded:
+                if index > 1:
+                    await asyncio.sleep(self.backend.type_gap)
+                if self.killswitch.stopped or (count is not None and count() != before):
+                    res.error = "typing interrupted by user input or stop"
+                    break
+                if asyncio.get_running_loop().time() >= deadline:
+                    res.error = "Windows typing deadline reached"
+                    break
+                try:
+                    current = self.backend.typing_target()
+                    if current is None or (target is not None and current != target):
+                        raise RuntimeError("The foreground window changed while typing.")
+                    target = current
+                except (RuntimeError, OSError) as exc:
+                    res.error = str(exc)
+                    break
+                if self.killswitch.stopped:
+                    res.error = "stopped by kill switch"
+                    break
             self.backend.post(ev)
             posted = index
             if self.live and ev.kind == "unicode":

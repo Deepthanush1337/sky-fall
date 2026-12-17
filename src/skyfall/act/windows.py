@@ -179,9 +179,22 @@ BUTTON_UP = {"left": MOUSEEVENTF_LEFTUP, "right": MOUSEEVENTF_RIGHTUP, "middle":
 
 class WindowsBackend:
     name = "sendinput"
+    type_gap = 0.015
+    type_limit = 1000
+
+    def typing_target(self):
+        if any(self._user32.GetAsyncKeyState(vk) & 0x8000 for vk in (0x5B, 0x5C, *range(0xA0, 0xA6))):
+            raise RuntimeError("Release Windows, Ctrl, Alt and Shift before typing.")
+        target = self._front.front_pid()
+        if target is None:
+            raise RuntimeError("Cannot verify the foreground window.")
+        return target
 
     def __init__(self) -> None:
+        from .focus import WindowsFrontApp
+
         ensure_dpi_aware()
+        self._front = WindowsFrontApp()
         self._user32 = ctypes.WinDLL("user32", use_last_error=True)
         self._user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
         self._user32.SendInput.restype = wintypes.UINT
@@ -270,7 +283,5 @@ class WindowsBackend:
                     inputs.append(_key_input(scan=code_unit, flags=KEYEVENTF_UNICODE))
                     inputs.append(_key_input(scan=code_unit, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
             self._dispatch(inputs)
-            if inputs:
-                time.sleep(0.004)
             return
         raise ValueError(f"unknown event kind {e.kind}")
