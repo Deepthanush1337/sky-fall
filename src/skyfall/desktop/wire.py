@@ -90,6 +90,9 @@ class DesktopClient:
         self.last_table = None
         self.tables = {}
         self.pending_check = False
+        self._uncertain_seq = 0
+        self._uncertain_kind = ""
+        self._uncertain_line = ""
         self.step_index = 0
 
     async def send(self, kind, **data):
@@ -114,7 +117,7 @@ class DesktopClient:
             mode=s.mode,
             drive_consent=s.mode == "drive",
             input_backend="sendinput" if s.live else "dry-run",
-            confirmations=True,
+            confirmations=bool(s.cfg.confirmations),
             app_notes=False,
             capture="app" if s.target else "screen",
             **({"target_app": s.target.name} if s.target else {}),
@@ -282,11 +285,25 @@ class DesktopClient:
             self.frames[self.seq], item, window, focus, rect, self.last_table, previous.crop if previous else None
         )
 
+    def _clear_uncertain(self):
+        self.pending_check = False
+        self._uncertain_kind = ""
+        self._uncertain_line = ""
+
+    def _needs_uncertain_confirm(self, item, checked: bool, verb: str) -> bool:
+        if not self.pending_check or (not checked and verb not in MUTATING):
+            return False
+        if self.s.recipe or self.s.target:
+            return True
+        if item.get("frame_seq", 0) <= self._uncertain_seq:
+            return True
+        return self._uncertain_kind == "unchanged" and item.get("line") == self._uncertain_line
+
     async def apply(self, item):
         verb = item["line"].split(maxsplit=1)[0]
         checked = verb in ("click", "double", "press", "type", "focus")
         unverified = self.pending_check and not checked and verb in MUTATING
-        if unverified:
+        if unverified and self._needs_uncertain_confirm(item, checked, verb):
             if not await self.confirm(
                 {"summary": "Previous action could not be verified. Allow this new step? " + item["line"][:160]}
             ):
@@ -294,7 +311,7 @@ class DesktopClient:
         if not (self.real and self.s.live and checked):
             result = await self.post(item)
             if unverified:
-                self.pending_check = False
+                self._clear_uncertain()
             return result
         if self.s.recipe:
             if not self.s.controls or self.step_index >= len(self.s.controls) or not item.get("element"):
@@ -328,10 +345,12 @@ class DesktopClient:
                     raise RuntimeError("Routine cancelled.")
             self.step_index += 1
         if self.pending_check:
-            if not await self.confirm(
-                {"summary": "Previous action could not be verified. Allow this new step? " + item["line"][:160]}
-            ):
-                raise RuntimeError("Stopped after an unverified action.")
+            if self._needs_uncertain_confirm(item, checked, verb):
+                if not await self.confirm(
+                    {"summary": "Previous action could not be verified. Allow this new step? " + item["line"][:160]}
+                ):
+                    raise RuntimeError("Stopped after an unverified action.")
+            self._clear_uncertain()
         before = await self.sample(item)
         if not self.s.target:
             original = self.frames.get(item["frame_seq"])
@@ -365,18 +384,24 @@ class DesktopClient:
                     raise RuntimeError("The bound window changed. Stopped.") from None
                 self.bound = None
                 self.pending_check = True
+                self._uncertain_seq = max(self.seq, item.get("frame_seq", 0))
+                self._uncertain_kind = "transition"
+                self._uncertain_line = item["line"]
                 self.verified = False
                 raise
             if expected is not None:
                 if after.value != expected:
                     continue
                 self.verified = True
-                self.pending_check = False
+                self._clear_uncertain()
                 return result
             if changed or (verb == "type" and self.verified):
-                self.pending_check = False
+                self._clear_uncertain()
                 return result
         self.pending_check = True
+        self._uncertain_seq = max(self.seq, item.get("frame_seq", 0))
+        self._uncertain_kind = "unchanged"
+        self._uncertain_line = item["line"]
         self.verified = False
         if expected is not None:
             raise verify.Unchanged("Could not verify the exact field value. Check the app before continuing.")
@@ -562,7 +587,15 @@ class DesktopClient:
                     raise RuntimeError("Task interrupted.")
             elif kind == "computer.label.updated" and self.seen and d["label"] == "Listening":
                 if self.pending_check:
-                    raise RuntimeError("Previous action could not be verified. Check the target.")
+                    if (
+                        not s.recipe
+                        and not s.target
+                        and self._uncertain_kind == "transition"
+                        and self.seq > self._uncertain_seq
+                    ):
+                        self._clear_uncertain()
+                    else:
+                        raise RuntimeError("Previous action could not be verified. Check the target.")
                 if s.live and not self.mutations and not self.asked:
                     raise RuntimeError("No action was carried out. The model returned no usable steps.")
                 if not s.live:

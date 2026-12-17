@@ -85,6 +85,8 @@ class Session:
         typed_line=None,
         privacy=None,
         area=None,
+        recipe=None,
+        confirmations=None,
     ):
         from ..safety.gate import TypedLine
 
@@ -107,7 +109,11 @@ class Session:
             area = tuple(int(v) for v in area)
         self.area = area
         self.target = target
-        self.recipe = None
+        self.recipe = recipe
+        if recipe is not None:
+            if not recipe or not target or self.mode not in ("dry-run", "background"):
+                raise ValueError("Local replay needs a selected app in Preview or Background.")
+            provider, decider = "local:routine", "local"
         self.prompt = prompt
         self.draw = draw
         self.typed_line = typed_line or TypedLine()
@@ -118,18 +124,24 @@ class Session:
         self.demo = provider == DEMO
         if self.demo and live:
             raise ValueError("The demo can only run in Preview.")
-        if not self.demo and (
-            vendor not in {split_spec(s)[0] for s in MODELS.values()} - {"fake"}
-            or (not model and vendor not in {"chatgpt", "codex"})
+        if (
+            not self.demo
+            and not recipe
+            and (
+                vendor not in {split_spec(s)[0] for s in MODELS.values()} - {"fake"}
+                or (not model and vendor not in {"chatgpt", "codex"})
+            )
         ):
             raise ValueError("Choose a supported provider and enter a model name.")
         if not self.demo and not task.strip():
             raise ValueError("Enter a task or dictate a draft first.")
-        if not cli._vendor_has_key(cfg, provider):
+        if not recipe and not cli._vendor_has_key(cfg, provider):
             names = cfg.key_envs.get(vendor, [])
             raise ValueError(f"Set {' or '.join(names)} in your environment and restart Skyfall.")
         self.destination = "No screen access"
-        if not self.demo:
+        if recipe:
+            self.destination = "Local routine"
+        elif not self.demo:
             endpoint = urlsplit(cfg.base_url(vendor))
             if not endpoint.hostname:
                 raise ValueError("Missing provider endpoint.")
@@ -141,7 +153,7 @@ class Session:
             decider=decider,
             log_sessions=False,
             app_notes=False,
-            confirmations=True,
+            confirmations=True if confirmations is None else bool(confirmations),
             risk_check="mutating",
             dry_run=not live,
         )

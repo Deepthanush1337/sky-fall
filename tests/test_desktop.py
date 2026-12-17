@@ -1,6 +1,7 @@
 """Headless Windows workspace and shared CLI regressions. No real input, capture or network."""
 
 import asyncio
+from dataclasses import replace
 import threading
 from types import SimpleNamespace
 
@@ -78,6 +79,7 @@ def test_guardrails(monkeypatch):
     session = Session(cfg, "ollama:test", "draft", 1, True, print)
     assert session.destination == "https://example.org:8080"
     assert session.cfg.confirmations and session.cfg.risk_check == "mutating"
+    assert Session(Config(), "ollama:test", "draft", 1, True, print, confirmations=False).cfg.confirmations is False
     assert not asyncio.run(session.confirm(None, SimpleNamespace(reason="payment")))
     assert session.stop.stopped
     assert asyncio.run(session.run()) == 1
@@ -218,6 +220,12 @@ def test_workspace_navigation_and_run(monkeypatch):
     widget.review_box.setChecked(True)
     assert widget.current_config().review_clicks
     widget.review_box.setChecked(False)
+    assert widget.confirm_box.isChecked()
+    with monkeypatch.context() as cfg_ctx:
+        cfg_ctx.setattr(window, "load_config", lambda: replace(Config(), confirmations=False))
+        strict_bar = window.Workspace()
+        assert strict_bar.confirm_box.isChecked()
+        strict_bar.close()
     widget.provider.setCurrentIndex(0)
     widget.fold()
     assert widget.spec() == DEMO
@@ -275,6 +283,29 @@ def test_workspace_navigation_and_run(monkeypatch):
         wait()
         assert widget.state.text() == "Stopped" and not widget.indicator.isVisible()
         assert widget.mode.currentIndex() == 0
+    # Check that unchecking confirm_box in Controls reaches Session.cfg.confirmations.
+    seen_confirmations = []
+
+    async def capture_drive_session(session):
+        seen_confirmations.append(session.cfg.confirmations)
+        session.stop.trigger("test done")
+        return 1
+
+    with monkeypatch.context() as drive_ctx:
+        drive_ctx.setattr(
+            window.QMessageBox,
+            "clickedButton",
+            lambda box: next(b for b in box.buttons() if box.buttonRole(b) == box.ButtonRole.AcceptRole),
+        )
+        drive_ctx.setattr(Session, "run", capture_drive_session)
+        widget.provider.setCurrentText("Ollama")
+        widget.mode.setCurrentIndex(1)
+        widget.confirm_box.setChecked(False)
+        widget.submit()
+        app.processEvents()
+        wait()
+    assert seen_confirmations == [False]
+    widget.confirm_box.setChecked(True)
     widget.nav[2].click()
     monkeypatch.setattr(window.local_speech, "problem", lambda spec: None)
     monkeypatch.setattr(window, "find_spec", lambda _: True)
@@ -424,3 +455,62 @@ def test_native_shortcut_dispatches_once_and_ignores_other_ids(monkeypatch):
     app.processEvents()
     assert calls == [1]
     shortcut.release()
+
+
+def test_drive_confirmations_toggle_skips_click_prompts_but_keeps_close_and_deny(monkeypatch):
+    from brain_host import as_brain_host
+    from skyfall.act import backend
+    from skyfall.act.quartz import DryRunBackend
+    from skyfall.desktop import wire
+    from skyfall.providers.fake import FakeProvider
+    from test_handsfree import SCREEN, Monitor
+    from test_voice_local import _fake_capture
+
+    as_brain_host(monkeypatch, "windows")
+    _fake_capture(monkeypatch)
+    monkeypatch.setenv("SKYFALL_OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setattr(wire.native, "foreground", lambda: (101, None))
+    monkeypatch.setattr(wire, "WindowsFrontApp", lambda: SimpleNamespace(front_pid=lambda: 101))
+    monkeypatch.setattr(wire, "bring_to_front", lambda *_: True)
+
+    def run_task(script, confirmations, task="Open Chrome and send hello to Bob"):
+        recorder = DryRunBackend()
+        prompts = []
+        monkeypatch.setattr(backend, "live_backend", lambda: recorder)
+        monkeypatch.setattr("skyfall.server.session.get_provider", lambda *_: FakeProvider(script=[script]))
+
+        async def ask(summary):
+            prompts.append(summary)
+            return False
+
+        s = Session(
+            Config(),
+            "ollama:test",
+            task,
+            1,
+            True,
+            lambda *_: None,
+            mode="drive",
+            decider="local",
+            prompt=ask,
+            confirmations=confirmations,
+        )
+        s.select_screen(SCREEN)
+        s.voice_monitor = Monitor(s.stop)
+        code = asyncio.run(s.run())
+        return code, prompts, recorder.posted
+
+    # Default confirmations=True with local decider prompts on pixel click in a send task.
+    _, default_prompts, default_posted = run_task('click 150 100\ndone "sent"\n', None)
+    assert len(default_prompts) == 1
+    assert not [e for e in default_posted if e.kind == "mouse_down"]
+
+    # confirmations=False executes pixel clicks without asking permission, even in send tasks.
+    code, off_prompts, off_posted = run_task('click 150 100\ndone "sent"\n', False)
+    assert code == 0 and off_prompts == []
+    assert any(e.kind == "mouse_down" for e in off_posted)
+
+    # confirmations=False still asks on Quit/Close chords like Alt+F4.
+    code_close, close_prompts, close_posted = run_task('press alt+f4\ndone "closed"\n', False, task="Close the window")
+    assert code_close != 0 and len(close_prompts) == 1
+    assert not [e for e in close_posted if e.kind == "key"]

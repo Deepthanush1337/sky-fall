@@ -333,11 +333,24 @@ def test_drive_open_then_snap_transition_does_not_abort_as_bound_window(monkeypa
         asyncio.run(client.apply(dict(line="press win+right", frame_seq=1)))
     assert client.pending_check and client.bound is None
 
-    # Turn 2 sees the new window; open asks confirmation via the pill instead of aborting blindly.
+    # Stale frame before the planner sees the transitioned window still requires confirmation.
+    stale_prompts = []
+
+    async def reject_stale(summary):
+        stale_prompts.append(summary)
+        return False
+
+    monkeypatch.setattr(client, "confirm", reject_stale)
+    with pytest.raises(RuntimeError, match="unverified"):
+        asyncio.run(client.apply(dict(line='open "https://web.telegram.org"', frame_seq=1)))
+    assert len(stale_prompts) == 1 and client.pending_check
+
+    # Turn 2 sees the new window (frame_seq=2); whole-screen Drive proceeds without nagging.
+    monkeypatch.setattr(client, "confirm", allow_confirm)
     res = asyncio.run(client.apply(dict(line='open "https://web.telegram.org"', frame_seq=2)))
     assert res == {"via": "open", "opened_app": "chrome"}
     assert not client.pending_check
-    assert len(confirmations) == 1
+    assert len(confirmations) == 0
 
     # Single-app sessions (target set) still abort fail-closed if the bound window changes.
     s_single = SimpleNamespace(live=True, recipe=None, target=SimpleNamespace(pid=501, name="app"), prompt=None)
@@ -395,3 +408,84 @@ def test_whole_window_root_focus_detects_omnibox_typing_and_clamps_bounds():
     )
     assert before.crop == (0, 0, 1280, 720)
     assert before.changed(after, "type")
+
+
+def test_whole_window_root_pixel_click_detects_remote_page_change():
+    display = DisplayGeometry(1, 0, 0, 1280, 720, 1)
+    root_hwnd = 5150
+
+    def page(show_pane):
+        im = Image.new("RGB", (1280, 720), "white")
+        if show_pane:
+            ImageDraw.Draw(im).rectangle((700, 180, 1220, 620), fill="#1f2937")
+        buf = BytesIO()
+        im.save(buf, "JPEG", quality=90)
+        return Frame(buf.getvalue(), 1280, 720, 0, display=display)
+
+    # Sidebar click at (120, 320) updates chat pane at (700..1220); root-window crop detects it.
+    item = dict(line="click 120 320", target=dict(x=120, y=320))
+    token = (root_hwnd << 32) | 888
+    before = verify.checkpoint(page(False), item, token, root_hwnd, (-8, -8, 1288, 728), None)
+    after = verify.checkpoint(page(True), item, token, root_hwnd, (-8, -8, 1288, 728), None, before.crop)
+    assert before.crop == (0, 0, 1280, 720)
+    assert before.changed(after, "click")
+
+
+def test_drive_fresh_frame_skips_redundant_prompt_while_blocking_blind_repeat(monkeypatch):
+    prompts = []
+
+    async def capture_confirm(summary):
+        prompts.append(summary["summary"])
+        return False
+
+    s = SimpleNamespace(
+        live=True,
+        demo=False,
+        recipe=None,
+        target=None,
+        mode="drive",
+        prompt=capture_confirm,
+        stop=SimpleNamespace(stopped=False),
+    )
+    client = wire.DesktopClient(s, None)
+    client.real = True
+    client.seq = 1
+    client.frames[1] = Frame(b"", 400, 200, 0, seq=1, meta={"foreground": 1})
+    client.frames[2] = Frame(b"", 400, 200, 1, seq=2, meta={"foreground": 1})
+    client.frames[3] = Frame(b"", 400, 200, 2, seq=3, meta={"foreground": 1})
+    monkeypatch.setattr(wire.native, "foreground", lambda: (1, None))
+
+    # 1) Unchanged click on frame 1 blocks repeating the exact same click even on fresh frame 2.
+    same = verify.Checkpoint(1, 1, (), (), None, b"same", (0, 0, 100, 100))
+
+    async def sample_same(item, previous=None):
+        return same
+
+    posted = []
+
+    async def post_ok(item):
+        posted.append(item["line"])
+        return {"via": "hid-events"}
+
+    monkeypatch.setattr(client, "sample", sample_same)
+    monkeypatch.setattr(client, "post", post_ok)
+    monkeypatch.setattr(client, "confirm", capture_confirm)
+
+    with pytest.raises(verify.Unchanged):
+        asyncio.run(client.apply(dict(line="click 120 200", frame_seq=1)))
+    with pytest.raises(RuntimeError, match="unverified"):
+        asyncio.run(client.apply(dict(line="click 120 200", frame_seq=2)))
+    assert len(prompts) == 1
+
+    # 2) A different action planned from the fresh frame runs without asking a second prompt.
+    changed = verify.Checkpoint(1, 1, (), (), None, b"after", (0, 0, 100, 100))
+
+    async def sample_changed(item, previous=None):
+        return changed if previous is not None else same
+
+    monkeypatch.setattr(client, "sample", sample_changed)
+    res = asyncio.run(client.apply(dict(line="click 300 150", frame_seq=2)))
+    assert res == {"via": "hid-events"}
+    assert not client.pending_check
+    assert len(prompts) == 1
+    assert posted == ["click 120 200", "click 300 150"]

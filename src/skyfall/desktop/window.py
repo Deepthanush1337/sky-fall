@@ -497,6 +497,14 @@ class Workspace(Floating):
         self.decider = QComboBox()
         self.decider.setAccessibleName("Decision model")
         self.decider.addItems(["local", "structured", "openai", "gemini-decision", "jev", "nemotron"])
+        self.decider.setToolTip(
+            "Safety classifier: 'local' checks keywords blindly; 'structured', 'openai', or 'gemini-decision' inspect the screenshot."
+        )
+        self.confirm_box = QCheckBox("Confirm risky steps")
+        self.confirm_box.setChecked(True)
+        self.confirm_box.setToolTip(
+            "Ask Cancel/Now before sending, deleting, paying, passwords, or unknown clicks in send/delete/pay tasks under local safety."
+        )
         self.endpoint = QLineEdit()
         self.endpoint.setPlaceholderText("OpenAI compatible endpoint URL")
         self.endpoint.setAccessibleName("Custom endpoint")
@@ -532,7 +540,7 @@ class Workspace(Floating):
         pane.addWidget(self.endpoint)
         row(pane, label("Share"), self.target, button("Refresh", self.refresh_apps, style="link"), None, self.display)
         row(pane, label("Area"), None, self.area_button, self.clear_area_button)
-        row(pane, label("Safety model"), None, self.decider)
+        row(pane, label("Safety model"), self.decider, None, self.confirm_box)
         row(pane, self.local_ocr_box, self.landmarks_box, self.goal_check_box, self.review_box)
         pane.addWidget(self.review_model)
         row(
@@ -566,6 +574,11 @@ class Workspace(Floating):
             self.goal_check_box.setChecked(cfg.goal_check)
             self.review_box.setChecked(cfg.review_clicks)
             self.review_model.setText(cfg.review_provider)
+            decider_vendor = split_spec(cfg.decider)[0]
+            if decider_vendor == "gemini":
+                decider_vendor = "gemini-decision"
+            if (idx := self.decider.findText(decider_vendor)) >= 0:
+                self.decider.setCurrentIndex(idx)
             configured = cfg.provider
             # If the default provider has no key, offer an already configured
             # vision model. Sharing still requires explicit endpoint consent.
@@ -751,6 +764,7 @@ class Workspace(Floating):
             self.goal_check_box.setVisible(not self._demo)
             self.review_box.setVisible(not self._demo)
             self.review_model.setVisible(not self._demo and self.review_box.isChecked())
+            self.confirm_box.setVisible(not self._demo)
         self.scope.setText(tip)
         self.go.setToolTip(action + " (Enter)")
         self.go.setAccessibleName(action)
@@ -1166,6 +1180,7 @@ class Workspace(Floating):
                 decider = cli.DEFAULT_PING_MODELS["openai"]
             privacy = self.privacy_policy() if not self._demo else {}
             area = None if (self._demo or target) else self.area
+            confirmations = self.confirm_box.isChecked() if not self._demo else True
             session = Session(
                 load_config() if recipe else self.current_config(),
                 self.spec(),
@@ -1182,6 +1197,7 @@ class Workspace(Floating):
                 privacy=privacy,
                 area=area,
                 recipe=recipe,
+                confirmations=confirmations,
             )
             session.controls = controls
             session.voice_stop = handsfree
@@ -1195,11 +1211,23 @@ class Workspace(Floating):
                     self.refresh_displays()
                     raise ValueError("Check your display connection and try again.")
                 session.select_screen(screen)
-                detail = (
-                    "Drive can move the pointer and type. Press Esc twice to stop. Finish protected steps yourself."
-                    if session.live
-                    else "Preview never posts mouse or keyboard input."
-                )
+                if session.live and not confirmations:
+                    detail = (
+                        "Drive can move the pointer and type without per-click confirmations "
+                        "(close shortcuts and blocked commands still ask or stop). Press Esc twice to stop."
+                    )
+                elif session.live and decider == "local":
+                    detail = (
+                        "Drive can move the pointer and type. Press Esc twice to stop. Under local safety, "
+                        "unknown pixel clicks in send/reply/delete/pay tasks also ask Cancel / Now "
+                        "(uncheck Confirm risky steps or choose structured in Controls to avoid per-click prompts)."
+                    )
+                else:
+                    detail = (
+                        "Drive can move the pointer and type. Press Esc twice to stop. Finish protected steps yourself."
+                        if session.live
+                        else "Preview never posts mouse or keyboard input."
+                    )
                 if mode == "background":
                     detail = "Background can operate controls inside the selected app. Press Esc twice to stop."
                 if mode == "guide":
@@ -1360,6 +1388,7 @@ class Workspace(Floating):
             self.mode,
             self.target,
             self.decider,
+            self.confirm_box,
             self.endpoint,
             self.secret,
             self.speech,
@@ -1431,6 +1460,7 @@ class Workspace(Floating):
             self.mode,
             self.target,
             self.decider,
+            self.confirm_box,
             self.endpoint,
             self.secret,
             self.speech,
