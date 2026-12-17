@@ -47,6 +47,7 @@ def test_official_results_only():
 def test_voice_to_gated_watch_link(monkeypatch, request_text):
     as_brain_host(monkeypatch, "windows")
     _fake_capture(monkeypatch)
+    monkeypatch.setattr("skyfall.desktop.session.SelectedScreen.grab", lambda *a: pytest.fail("unexpected screenshot"))
     recorder = DryRunBackend()
     monkeypatch.setattr(backend, "live_backend", lambda: recorder)
     calls = []
@@ -78,3 +79,61 @@ def test_do_not_convert_cancelled_or_sensitive_commands_into_queries():
         "Play music and send mail on YouTube",
     ]:
         assert instant.youtube_request(phrase) is None
+
+
+def test_match_exact_song_and_artist_despite_malformed_or_ambiguous_results():
+    data = json.loads(page().split(" = ")[1][:-1])
+    items = data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"]["contents"][0][
+        "itemSectionRenderer"
+    ]["contents"]
+    base = items.pop()["videoRenderer"]
+    items.extend([None, {"videoRenderer": {"videoId": "aaaaaaaaaaa"}}])
+    for title, artist, code in [
+        ("Hello Again", "Adele", "a"),
+        ("Hello (Live)", "Adele", "b"),
+        ("Hello", "Lionel Richie", "c"),
+        ("Adele - Hello (Official Music Video)", "Adele", "d"),
+        ("Beyoncé - Halo", "Beyoncé", "e"),
+    ]:
+        items.append(
+            {
+                "videoRenderer": dict(
+                    base, videoId=code * 11, title={"runs": [{"text": title}]}, ownerText={"runs": [{"text": artist}]}
+                )
+            }
+        )
+    results = "var ytInitialData=" + json.dumps(data)
+    assert youtube.select_video(results, "Hello") is None
+    assert youtube.select_video(results, "Hello by Adele").endswith("d" * 11)
+    assert youtube.select_video(results, "Halo by Beyonce").endswith("e" * 11)
+    assert youtube.select_video(results, "Hello by Someone") is None
+    assert youtube.select_video("var ytInitialData = {", "Hello") is None
+    items.insert(
+        0,
+        {
+            "videoRenderer": dict(
+                base,
+                videoId="fffffffffff",
+                title={"runs": [{"text": "Hello"}]},
+                ownerText={"runs": [{"text": "Lionel Richie"}]},
+            )
+        },
+    )
+    assert youtube.select_video("var ytInitialData=" + json.dumps(data), "Hello").endswith("f" * 11)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'open "https://www.youtube.com/watch?v=abcdefghijk&list=bad"',
+        'open "https://www.youtube.com/results?search_query=wrong"',
+        'open "https://www.youtube.com/account"',
+        "press win",
+    ],
+)
+def test_launch_only_rejects_unrelated_input(line):
+    client = wire.DesktopClient(approved(), None)
+    client.launch_target = "https://www.youtube.com/results?search_query=music"
+    client.playback = True
+    with pytest.raises(RuntimeError, match="requested launch"):
+        asyncio.run(client.apply({"line": line}))

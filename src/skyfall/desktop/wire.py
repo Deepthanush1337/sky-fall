@@ -8,6 +8,7 @@ from dataclasses import replace
 import hmac
 from io import BytesIO
 import json
+import re
 import secrets
 from types import SimpleNamespace
 import uuid
@@ -16,7 +17,7 @@ from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
-from .. import draw
+from .. import draw, instant
 from ..act.backend import make_input_backend
 from ..act.executor import Executor
 from ..act.focus import WindowsFrontApp, bring_to_front
@@ -73,6 +74,8 @@ class DesktopClient:
         self.clock = SessionClock()
         self.seq = 0
         self.frames = {}
+        self.launch_target = None
+        self.playback = False
         self.surface = None
         self.monitor = None
         self.executor = None
@@ -109,6 +112,13 @@ class DesktopClient:
         self.screen, self.source = s.capture()
         screen = self.screen
         self.real = not s.demo and self.source.name == "mss"
+        if s.live and s.mode == "drive" and not (s.demo or s.recipe or s.target):
+            media = instant.youtube_request(s.task)
+            intent = instant.match(s.task, platform="windows")
+            if media:
+                self.launch_target, self.playback = media
+            elif intent and intent.kind == "open" and s.cfg.decider == "local":
+                self.launch_target = intent.text
         nonce = secrets.token_hex(24)
         await self.send(
             "session.create",
@@ -132,7 +142,8 @@ class DesktopClient:
                 )
             ],
             capabilities=["draw", "windows.editor", "ax.elements", "routines"]
-            + (["routines.local"] if s.recipe else []),
+            + (["routines.local"] if s.recipe else [])
+            + (["windows.launch"] if self.launch_target else []),
             owner_nonce=nonce,
             owner_proof=owner_proof(token, OWNER_APP_ROLE, nonce),
         )
@@ -141,12 +152,12 @@ class DesktopClient:
         if event["type"] != "session.created" or not proof_ok(token, nonce, event["data"]):
             raise RuntimeError("The local brain did not prove its identity. Nothing shared.")
         self.session_id = event["data"]["session"]
-        if self.real and (s.target or native.surface_binary()):
+        if self.real and not self.launch_target and (s.target or native.surface_binary()):
             self.surface = await native.Surface.start(
                 screen, s.target, s.mode == "background", privacy=getattr(s, "privacy", None)
             )
             stack.push_async_callback(self.surface.close)
-        if self.real and not self.surface:
+        if self.real and not self.launch_target and not self.surface:
             raise RuntimeError("Native privacy filters are unavailable. Sharing paused.")
         if s.target and not self.surface:
             raise RuntimeError("Single-app capture unavailable. Nothing shared.")
@@ -186,7 +197,13 @@ class DesktopClient:
         geometry = self.screen
         table = None
         meta = {}
-        if self.surface:
+        if self.launch_target:
+            # The v1 gate requires a frame sequence even for a non-spatial open.
+            # Supply only an empty canvas. apply() rejects all other commands.
+            buf = BytesIO()
+            Image.new("RGB", (int(geometry.width_pt), int(geometry.height_pt))).save(buf, "JPEG")
+            payload = buf.getvalue()
+        elif self.surface:
             try:
                 packets = await self.surface.exchange()
             except TimeoutError:
@@ -218,7 +235,7 @@ class DesktopClient:
         self.frames.pop(self.seq - 80, None)
         if s.stop.stopped:
             raise RuntimeError("Stopped before sharing.")
-        if self.real:
+        if self.real and not self.launch_target:
             self.identity, path = native.foreground()
             self.frames[self.seq].meta["foreground"] = self.identity
             await self.send(
@@ -304,6 +321,12 @@ class DesktopClient:
         return self._uncertain_kind == "unchanged" and item.get("line") == self._uncertain_line
 
     async def apply(self, item):
+        if self.launch_target:
+            line = item["line"]
+            exact = line == "open " + instant.quote(self.launch_target)
+            watch = self.playback and re.fullmatch(r'open "https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}"', line)
+            if self.mutations or item.get("element") or not (exact or watch):
+                raise RuntimeError("Only the requested launch is allowed.")
         verb = item["line"].split(maxsplit=1)[0]
         checked = verb in ("click", "double", "press", "type", "focus")
         unverified = self.pending_check and not checked and verb in MUTATING
@@ -347,7 +370,7 @@ class DesktopClient:
                     }
                 ):
                     raise RuntimeError("Routine cancelled.")
-            self.step_index += 1
+            approved_node = dict(node)
         if self.pending_check:
             if self._needs_uncertain_confirm(item, checked, verb):
                 if not await self.confirm(
@@ -356,6 +379,12 @@ class DesktopClient:
                     raise RuntimeError("Stopped after an unverified action.")
             self._clear_uncertain()
         before = await self.sample(item)
+        if self.s.recipe:
+            # Sampling can refresh the table while an approval is on screen.
+            # Never reuse an element number that now names a different field.
+            latest = self.last_table or {}
+            if latest.get("truncated") or approved_node not in latest.get("elements", []):
+                raise RuntimeError("Routine control changed before input. Stopped.")
         if not self.s.target:
             original = self.frames.get(item["frame_seq"])
             if self.bound and item.get("frame_seq", 0) <= self._bound_seq:
@@ -397,9 +426,9 @@ class DesktopClient:
                 if after.value != expected:
                     continue
                 self.verified = True
-                self._clear_uncertain()
-                return result
             if changed or (verb == "type" and self.verified):
+                if self.s.recipe:
+                    self.step_index += 1
                 self._clear_uncertain()
                 return result
         self.pending_check = True
@@ -515,16 +544,9 @@ class DesktopClient:
 
     async def listen(self):
         s = self.s
-        from ..instant import youtube_request
-
-        # The explicit music route emits one gated URL launch, with no
-        # pixel coordinates. Keep the initial protected frame and receive
-        # the acknowledgement without blocking on unrelated desktop scans.
-        media = youtube_request(s.task) if s.mode == "drive" and not s.target and not s.recipe else None
-        launch_only = bool(media and media[1])
         refresh = self.clock.now() + 0.25
         while not s.stop.stopped:
-            if self.clock.now() >= refresh and not s.demo and not launch_only:
+            if self.clock.now() >= refresh and not s.demo and not self.launch_target:
                 await self.capture()
                 refresh = self.clock.now() + 0.25
             try:
@@ -538,8 +560,6 @@ class DesktopClient:
             if kind == "computer.commands":
                 for item in d["cmds"]:
                     try:
-                        if launch_only and (self.mutations or not item["line"].startswith('open "https://www.youtube.com/')):
-                            raise RuntimeError("Only one YouTube launch is allowed for this request.")
                         observed = await self.apply(item)
                     except verify.Transition as exc:
                         s("  PAUSED " + str(exc))
@@ -614,7 +634,7 @@ class DesktopClient:
                     raise RuntimeError("No action was carried out. The model returned no usable steps.")
                 if not s.live:
                     status = "done" if s.demo else "previewed" if s.mode == "dry-run" else "guided"
-                elif not self.mutations:
+                elif not self.mutations or (self.asked and self.last_said.rstrip().endswith("?")):
                     status = "asked"
                 else:
                     status = "done" if self.verified else "issued"

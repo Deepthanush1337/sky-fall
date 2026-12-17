@@ -285,6 +285,11 @@ def test_local_speech_error_is_concise_and_ui_privacy_validates(monkeypatch):
 @pytest.mark.parametrize(
     "task,expected",
     [
+        ("Open YouTube, please.", "https://www.youtube.com/"),
+        (
+            "Play the Loo song serbun on YouTube please.",
+            "https://www.youtube.com/results?search_query=the+Loo+song+serbun",
+        ),
         ("Halo, can you open YouTube?", "https://www.youtube.com/"),
         ("Launch Calculator.", "Calculator"),
         (
@@ -328,5 +333,6 @@ def test_windows_launch_without_start_menu(monkeypatch, task, expected):
     assert asyncio.run(s.run()) == 0, messages
     assert calls == [expected] and not recorder.posted
     assert not model.calls
-    if "play" in task:
+    if "play" in task.lower():
         assert any("Which song" in line for line in messages)
+        assert s.result.status == "asked"

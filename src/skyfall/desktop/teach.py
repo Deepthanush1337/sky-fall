@@ -53,7 +53,25 @@ class Recorder:
         if not self.field:
             return
         info, old = self.field
-        hits = [e for e in table.elements.values() if _public_field(e) and describe(e, table) == info]
+        if table.truncated:
+            raise ValueError("Incomplete controls. Recording discarded.")
+        # A layout change while typing may move the field. Only a unique,
+        # unchanged control identity can replace the original position.
+        hits = []
+        for el in table.elements.values():
+            if (
+                el["role"] != info["role"]
+                or element_name(el) != info["name"]
+                or el.get("id", "") != info["automation_id"]
+            ):
+                continue
+            if not _public_field(el):
+                raise ValueError("The recorded field is no longer public. Recording discarded.")
+            current = describe(el, table)
+            if info["automation_id"] or current["anchor"] == info["anchor"]:
+                hits.append(el)
+        if len(hits) > 1:
+            raise ValueError("Ambiguous field. Recording discarded.")
         if len(hits) == 1 and hits[0].get("value") and hits[0]["value"] != old:
             self.steps[-1] = replace(self.steps[-1], action="type", word=2, phrase=True)
             self.field = None
@@ -128,8 +146,15 @@ async def record(screen, app, name, cancel, finish):
                 )
             down = pressed
             await asyncio.sleep(0.012)
-        if not cancel.is_set():
-            return recorder.finish(name)
-        return None
+        if cancel.is_set():
+            return None
+        if recorder.field:
+            # Finish can arrive between the last keystroke and the next poll.
+            async with asyncio.timeout(5):
+                packets = await surface.exchange()
+            ax = next(p["data"] for p in packets if isinstance(p, dict) and p["type"] == "ax.elements")
+            if not ax.get("unchanged"):
+                recorder.observe(parse_table(ax))
+        return None if cancel.is_set() else recorder.finish(name)
     finally:
         await surface.close()

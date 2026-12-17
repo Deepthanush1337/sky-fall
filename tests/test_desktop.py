@@ -521,3 +521,31 @@ def test_drive_confirmations_toggle_skips_click_prompts_but_keeps_close_and_deny
     code_close, close_prompts, close_posted = run_task('press alt+f4\ndone "closed"\n', False, task="Close the window")
     assert code_close != 0 and len(close_prompts) == 1
     assert not [e for e in close_posted if e.kind == "key"]
+
+
+def test_voice_preferences_restore_installed_models_only(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from skyfall.desktop import window
+
+    app = window.QApplication.instance() or window.QApplication([])
+    saved = {}
+    widget = window.Workspace()
+    widget.store = SimpleNamespace(add=lambda key, value: saved.update({key: [value]}), read=saved.get)
+    try:
+        widget.speech.setCurrentIndex(widget.speech.findData("whisper:turbo"))
+        widget.voice_language.setCurrentIndex(widget.voice_language.findData("te"))
+        widget.save_voice()
+        assert saved == {"voice": [{"model": "whisper:turbo", "language": "te"}]}
+        widget.speech.setCurrentIndex(0)
+        widget.voice_language.setCurrentIndex(0)
+        monkeypatch.setattr(window.local_speech, "installed", lambda _: False)
+        widget.restore_voice()
+        assert widget.speech.currentIndex() == 0
+        assert widget.voice_language.currentData() == "te"
+        monkeypatch.setattr(window.local_speech, "installed", lambda _: True)
+        widget.restore_voice()
+        assert widget.speech.currentData() == "whisper:turbo"
+    finally:
+        widget.close()
+        app.processEvents()

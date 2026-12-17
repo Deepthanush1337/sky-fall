@@ -295,7 +295,7 @@ def youtube_request(text: str) -> tuple[str, bool] | None:
 
     if withdrawn(text) or not text.isprintable():
         return None
-    request = windows_request(text).rstrip(" .?!")
+    request = re.sub(r",?\s+please$", "", windows_request(text).rstrip(" .?!"), flags=re.I)
     match = re.fullmatch(
         r"(?:(?:open|launch|start|go to)\s+)?you\s*tube(?:\.com)?[, ]+(?:and\s+)?(?:then\s+)?"
         r"(play|search(?: for)?|find)\s+(.+)",
@@ -353,6 +353,8 @@ def match(
             request = re.sub(r"^(?:start|launch|go to)\s+", "open ", spoken, flags=re.I)
         if (media := youtube_request(text)) and not media[1]:
             return Intent("open", text=media[0])
+        if re.match(r"open\s+", request, re.I):
+            request = re.sub(r",?\s+please[.!?]*$", "", request, flags=re.I)
         if site := re.fullmatch(r"open\s+(?:the\s+)?(.+?)(?:\s+app)?[.?!]*", request, re.I):
             if url := WINDOWS_SITES.get(site[1].casefold()):
                 return Intent("open", text=url)

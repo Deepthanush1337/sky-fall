@@ -296,6 +296,10 @@ class Workspace(Floating):
         self.build_voice()
         self.build_privacy()
         self.restore_history()
+        if QApplication.platformName() == "windows":
+            self.restore_voice()
+            self.speech.activated.connect(self.save_voice)
+            self.voice_language.activated.connect(self.save_voice)
         self.panel.setFixedWidth(510)
         self.outer.addWidget(self.panel)
         self.panel.hide()
@@ -939,6 +943,27 @@ class Workspace(Floating):
         if not self._demo:
             self.editor.setPlainText(task)
         self.fold()
+
+    def restore_voice(self):
+        try:
+            saved = self.store.read("voice")
+            if not saved:
+                return
+            choice = saved[0]
+            index = self.speech.findData(choice.get("model"))
+            if index >= 0 and local_speech.installed(self.speech.itemData(index)):
+                self.speech.setCurrentIndex(index)
+            language = self.voice_language.findData(choice.get("language"))
+            if language >= 0:
+                self.voice_language.setCurrentIndex(language)
+        except Exception:
+            self.state.setText("Could not load speech preferences")
+
+    def save_voice(self):
+        try:
+            self.store.add("voice", dict(model=self.speech.currentData(), language=self.voice_language.currentData()))
+        except Exception:
+            self.state.setText("Speech preferences apply until restart")
 
     def build_voice(self):
         pane = self.page()

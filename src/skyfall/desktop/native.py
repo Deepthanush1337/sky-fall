@@ -240,7 +240,13 @@ def launch_spec(name):
 
     key = name.strip().casefold().removesuffix(".exe")
     system = Path(win32api.GetSystemDirectory())
-    known = {"notepad": "notepad.exe", "calculator": "calc.exe", "calc": "calc.exe", "paint": "mspaint.exe"}
+    known = {
+        "note pad": "notepad.exe",
+        "notepad": "notepad.exe",
+        "calculator": "calc.exe",
+        "calc": "calc.exe",
+        "paint": "mspaint.exe",
+    }
     if key in known:
         return [str(system / known[key])], {
             "calc.exe": {"calculatorapp.exe", "calc.exe", "applicationframehost.exe"}
@@ -276,6 +282,22 @@ def launch_spec(name):
     raise RuntimeError("No verified installation found for that app. Open it manually and try again.")
 
 
+def _calculator_frame(token):
+    """A shared ApplicationFrameHost window alone is not proof of Calculator."""
+    import win32gui
+    import win32process
+
+    children = set()
+
+    def inspect(hwnd, _):
+        if win32gui.IsWindowVisible(hwnd):
+            children.add(win32process.GetWindowThreadProcessId(hwnd)[1])
+        return True
+
+    win32gui.EnumChildWindows(token >> 32, inspect, None)
+    return any((path := process_path(pid)) and path.name.casefold() == "calculatorapp.exe" for pid in children)
+
+
 async def launch(name, stop):
     argv, expected = launch_spec(name)
     if stop.stopped:
@@ -288,6 +310,8 @@ async def launch(name, stop):
         await asyncio.sleep(0.08)
         token, path = foreground()
         if token and path and path.name.lower() in expected:
+            if path.name.lower() == "applicationframehost.exe" and not _calculator_frame(token):
+                continue
             if (
                 path.name.lower() not in {"calculatorapp.exe", "applicationframehost.exe", "mspaint.exe", "notepad.exe"}
                 and path.resolve() != Path(argv[0]).resolve()

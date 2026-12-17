@@ -251,9 +251,11 @@ def test_local_replay_requires_exact_value_readback(value, monkeypatch):
     if value == "wrong":
         with pytest.raises(verify.Unchanged, match="exact"):
             asyncio.run(c.apply(item))
+        assert c.step_index == 0
     else:
         asyncio.run(c.apply(item))
         assert c.verified
+        assert c.step_index == 1
     assert calls == [item]
 
 
@@ -489,3 +491,87 @@ def test_drive_fresh_frame_skips_redundant_prompt_while_blocking_blind_repeat(mo
     assert not client.pending_check
     assert len(prompts) == 1
     assert posted == ["click 120 200", "click 300 150"]
+
+
+def test_teacher_tracks_only_a_unique_public_field_after_layout_change():
+    recorder = teach.Recorder("Example.exe")
+    field = dict(FIELD, role="field", id="query")
+    recorder.click(table(field), 10, 14)
+    moved = dict(field, x=30, value="privateword")
+    with pytest.raises(ValueError, match="Ambiguous"):
+        recorder.observe(table(moved, dict(moved, n=2, y=44)))
+    recorder.observe(table(moved))
+    entry = recorder.finish("Lookup")
+    assert entry["plan"]["steps"][0]["action"] == "type"
+    assert "privateword" not in json.dumps(entry)
+
+
+def test_calculator_requires_its_own_visible_window(monkeypatch):
+    from pathlib import Path
+    from skyfall.desktop import native
+
+    stop = SimpleNamespace(stopped=False)
+    monkeypatch.setattr(native, "launch_spec", lambda _: (["calc.exe"], {"applicationframehost.exe"}))
+    monkeypatch.setattr(native.subprocess, "Popen", lambda *a, **kw: None)
+    frames = iter([11, 22, 22])
+    monkeypatch.setattr(native, "foreground", lambda: (next(frames), Path("ApplicationFrameHost.exe")))
+    monkeypatch.setattr(native, "_calculator_frame", lambda token: token == 22)
+    token, _ = asyncio.run(native.launch("Calculator", stop))
+    assert token == 22
+
+
+def test_teacher_checks_final_edit_before_save(monkeypatch):
+    import sys
+    from threading import Event
+
+    finish = Event()
+    target = teach.native.App(101, 1, "Example.exe")
+    field = dict(FIELD, role="field", id="query")
+    reads = []
+
+    class Surface:
+        async def exchange(self):
+            reads.append(1)
+            element = field if len(reads) == 1 else dict(field, value="finalphrase")
+            return [
+                dict(
+                    type="ax.elements", data=dict(table="t", frame_seq=len(reads), frame=[128, 96], elements=[element])
+                ),
+                dict(type="media.frame.meta", data=dict(region=[0, 0, 128, 96])),
+            ]
+
+        async def close(self):
+            pass
+
+    async def start(*args):
+        return Surface()
+
+    def cursor():
+        finish.set()
+        return 10, 14
+
+    monkeypatch.setitem(
+        sys.modules, "win32api", SimpleNamespace(GetAsyncKeyState=lambda _: 0x8000, GetCursorPos=cursor)
+    )
+    monkeypatch.setattr(teach.native, "foreground", lambda: (101, None))
+    monkeypatch.setattr(teach.native.Surface, "start", start)
+    entry = asyncio.run(teach.record(None, target, "Lookup", Event(), finish))
+    assert entry["plan"]["steps"][0]["action"] == "type"
+    assert "finalphrase" not in json.dumps(entry)
+
+
+def test_replay_rechecks_element_after_sampling(monkeypatch):
+    ref = teach.describe(FIELD, table(FIELD))
+    s = SimpleNamespace(live=True, recipe=True, target=True, controls=[ref])
+    client = wire.DesktopClient(s, None)
+    client.real = True
+    client.last_table = dict(elements=[FIELD], frame=[128, 96])
+
+    async def replace_field(item):
+        client.last_table = dict(elements=[dict(FIELD, placeholder="Other")], frame=[128, 96])
+
+    monkeypatch.setattr(client, "sample", replace_field)
+    monkeypatch.setattr(client, "post", lambda *_: pytest.fail("reused a stale field"))
+    with pytest.raises(RuntimeError, match="changed before input"):
+        asyncio.run(client.apply(dict(line='type #1 "pear"', element=dict(n=1))))
+    assert client.step_index == 0

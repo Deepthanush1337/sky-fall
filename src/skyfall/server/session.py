@@ -502,6 +502,7 @@ class Session:
         await self.emit("computer.label.updated", label=self.status)
         if (
             "routines.local" not in self.capabilities
+            and "windows.launch" not in self.capabilities
             and self.warming is None
             and split_spec(self.cfg.provider)[0] in WARM_VENDORS
         ):

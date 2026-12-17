@@ -372,3 +372,40 @@ def test_voice_drive_continues_after_asked_question(monkeypatch):
         "Send email\nQuestion asked: Work or Personal?\nUser answer: Work",
     ]
     assert "Answer question" in phases
+
+
+def test_song_answer_stays_on_youtube_and_no_resets(monkeypatch):
+    s = approved()
+    tasks = []
+
+    async def ask():
+        tasks.append(s.task)
+        s.result = SimpleNamespace(status="asked", summary="Which song and artist?")
+        return 0
+
+    monkeypatch.setattr(s, "run", ask)
+    run(
+        s,
+        Speech("Play Loo on YouTube", "my password", "Open Gmail", "Hello by Adele.", "No", "Open Calculator", "Stop"),
+        [],
+    )
+    assert tasks == ["Play Loo on YouTube", "Play Hello by Adele on YouTube", "Open Calculator"]
+
+
+def test_late_yes_cannot_approve_a_different_prompt(monkeypatch):
+    s = approved()
+    decisions = []
+    s.resolve_approval = decisions.append
+
+    class LateAnswer(Speech):
+        async def transcribe(self, data, rate):
+            s.resolve_approval = lambda ok: decisions.append(("new", ok))
+            return "Yes"
+
+    async def wait_for_answer():
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(s, "run", wait_for_answer)
+    speech = LateAnswer()
+    asyncio.run(hf.run_with_stop(s, speech, speech.source))
+    assert not decisions

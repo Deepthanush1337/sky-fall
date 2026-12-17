@@ -166,11 +166,35 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
                     stop.trigger("Voice Drive ended by voice.")
                     break
                 if pending_question:
-                    session.task = f"{last_task}\nQuestion asked: {pending_question}\nUser answer: {text}"
+                    action, replacement = steering(text)
+                    previous = instant.youtube_request(last_task)
+                    if action == "replace":
+                        session.task = replacement
+                    elif previous and previous[1]:
+                        # A song clarification must stay on the same restricted route.
+                        if approval_choice(text) is False or instant.withdrawn(text):
+                            pending_question = ""
+                            continue
+                        answer = text.rstrip(" .!?")
+                        retry = text
+                        if not instant.youtube_request(text):
+                            if re.match(
+                                r"(?i)^(?:open|launch|send|type|write|delete|search|find|share|press|click)\b",
+                                instant.windows_request(text),
+                            ):
+                                phase("Say the song and artist, or say change task to…")
+                                continue
+                            retry = f"Play {answer} on YouTube"
+                        media = instant.youtube_request(retry)
+                        if not media or not media[1] or approval_choice(text) is not None:
+                            phase("Say the song and artist, or say no")
+                            continue
+                        session.task = retry
+                    else:
+                        session.task = f"{last_task}\nQuestion asked: {pending_question}\nUser answer: {text}"
                     pending_question = ""
                 else:
                     session.task = text
-                    last_task = text
                 session.result = None
                 session("voice request: " + text)
                 phase("Working")
@@ -187,6 +211,7 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
                     stop.trigger("Task interrupted. Check the activity before starting again.")
                     break
                 if session.result.status == "asked":
+                    last_task = session.task
                     pending_question = getattr(session.result, "summary", "") or "Please clarify"
     except TimeoutError:
         if not limit.expired():
@@ -214,6 +239,7 @@ async def run_with_stop(session, speech, sources, phase=lambda _: None):
     stop = session.stop
 
     async def watch():
+        resolver = None
         vad = EnergyVAD(rate=RATE, hangover_ms=300, max_utterance_s=MAX_PHRASE)
         try:
             async with aclosing(sources(RATE)) as chunks:
@@ -223,11 +249,16 @@ async def run_with_stop(session, speech, sources, phase=lambda _: None):
                     if rate != RATE:
                         raise RuntimeError("Unexpected microphone sample rate.")
                     for event in vad.feed(pcm, emit_speech=False):
-                        if event.kind == "end":
-                            text = command(await transcribe(speech, event.pcm, RATE))
+                        if event.kind == "start":
                             resolver = getattr(session, "resolve_approval", None)
+                        elif event.kind == "end":
+                            text = command(await transcribe(speech, event.pcm, RATE))
                             choice = approval_choice(text)
-                            if resolver is not None and choice is not None:
+                            if (
+                                resolver is not None
+                                and choice is not None
+                                and resolver is getattr(session, "resolve_approval", None)
+                            ):
                                 resolver(choice)
                                 continue
                             if stop_command(text):

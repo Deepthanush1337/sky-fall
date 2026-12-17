@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -14,33 +15,85 @@ def song_query(search_url: str) -> str:
     return query.strip(' ,."')
 
 
+def _words(text: str) -> tuple[str, ...]:
+    normalized = unicodedata.normalize("NFKD", text.casefold())
+    plain = "".join(c for c in normalized if not unicodedata.combining(c))
+    return tuple(re.findall(r"[^\W_]+", plain.replace("’", "").replace("'", "")))
+
+
+def _candidate(video):
+    video_id = video["videoId"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        return None
+    if not any(
+        b.get("metadataBadgeRenderer", {}).get("style") == "BADGE_STYLE_TYPE_VERIFIED_ARTIST"
+        for b in video.get("ownerBadges", [])
+    ):
+        return None
+    duration = video["lengthText"]["simpleText"]
+    if not re.fullmatch(r"\d{1,2}:[0-5]\d", duration) or not int(duration.replace(":", "")):
+        return None
+    title = " ".join(r["text"] for r in video["title"]["runs"])
+    artist = _words(video["ownerText"]["runs"][0]["text"])
+    # Remove presentation labels only. Keep distinguishing words such as
+    # "live", "cover", "remix" and "acoustic" in the title.
+    title = re.sub(
+        r"(?i)\s*[\[(]?\b(?:official (?:music )?(?:video|audio|lyric video)|remastered(?: \d{4})?|lyrics?)(?:[\])])?\s*$",
+        "",
+        title,
+    )
+    words = _words(title)
+    if words[: len(artist)] == artist and len(words) > len(artist):
+        words = words[len(artist) :]
+    return (video_id, words, artist) if artist and words else None
+
+
 def select_video(page: str, query: str) -> str | None:
-    """Only accept regular, finite-duration videos from official artist channels."""
-    marker = "var ytInitialData = "
-    if marker not in page:
+    """Prefer an explicit artist and decline ambiguous title-only matches."""
+    marker = re.search(r"\bvar\s+ytInitialData\s*=\s*", page)
+    if not marker:
         return None
-    data, _ = json.JSONDecoder().raw_decode(page.partition(marker)[2].lstrip())
-    sections = data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"]["contents"]
-    words = set(re.findall(r"\w+", query.casefold())) - {"by", "song", "the", "please", "official"}
+    try:
+        data, _ = json.JSONDecoder().raw_decode(page, marker.end())
+        sections = data["contents"]["twoColumnSearchResultsRenderer"]["primaryContents"]["sectionListRenderer"][
+            "contents"
+        ]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    if not isinstance(sections, list):
+        return None
+    wanted = _words(query)
     generic = query.casefold() in {"", "music", "songs", "some music", "some songs", "something"}
-    if not words and not generic:
-        return None
+    matches = {}
+    first_two = {}
     for section in sections:
-        for item in section.get("itemSectionRenderer", {}).get("contents", []):
-            video = item.get("videoRenderer")
-            if not video or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video.get("videoId", "")):
+        try:
+            items = section["itemSectionRenderer"]["contents"]
+        except (TypeError, KeyError):
+            continue
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            try:
+                candidate = _candidate(item["videoRenderer"])
+            except (KeyError, IndexError, TypeError, AttributeError):
                 continue
-            if not any(
-                b.get("metadataBadgeRenderer", {}).get("style") == "BADGE_STYLE_TYPE_VERIFIED_ARTIST"
-                for b in video.get("ownerBadges", [])
-            ):
+            if not candidate:
                 continue
-            if not re.fullmatch(r"\d{1,2}:\d\d", video.get("lengthText", {}).get("simpleText", "")):
-                continue
-            title = " ".join(r.get("text", "") for r in video["title"]["runs"]).casefold()
-            artist = video["ownerText"]["runs"][0]["text"].casefold()
-            if generic or words <= set(re.findall(r"\w+", title + " " + artist)):
-                return "https://www.youtube.com/watch?v=" + video["videoId"]
+            video_id, title, artist = candidate
+            url = "https://www.youtube.com/watch?v=" + video_id
+            if generic:
+                return url
+            if wanted in (title + ("by",) + artist, artist + title, title + artist):
+                return url
+            if wanted == title:
+                matches.setdefault(artist, url)
+                if len(first_two) < 2:
+                    first_two.setdefault(video_id, artist)
+    # A distant cover should not veto two distinct top exact matches from
+    # the same official artist. A split at the top needs clarification.
+    if len(matches) == 1 or (len(first_two) == 2 and len(set(first_two.values())) == 1):
+        return next(iter(matches.values()))
     return None
 
 
