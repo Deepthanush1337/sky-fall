@@ -12,6 +12,7 @@ from PySide6.QtCore import QAbstractNativeEventFilter, QSize, Qt, QThread, QTime
 from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
+    QInputDialog,
     QLayout,
     QApplication,
     QCheckBox,
@@ -697,14 +698,86 @@ class Workspace(Floating):
         pane.addWidget(self.history)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
-        self.details.setFixedHeight(116)
+        self.details.setFixedHeight(66)
         self.details.setAccessibleName("Run details")
         self.details.setPlaceholderText("Run a task to see its activity here.")
         pane.addWidget(self.details)
         self.reuse = button("Reuse task", self.recall, "arrow")
         self.reuse.setEnabled(False)
-        row(pane, None, self.reuse)
+        self.teach_button = button("Record routine", self.teach)
+        self.save_button = button("Finish", lambda: self.finish.set())
+        self.save_button.hide()
+        row(pane, self.teach_button, self.save_button, None, self.reuse)
+        self.routine_list = QComboBox()
+        self.routine_list.setAccessibleName("Recorded routines")
+        self.routine_list.setMinimumContentsLength(12)
+        self.routine_list.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        row(pane, self.routine_list, button("Replay", self.replay), button("Clear routines", self.clear_routines))
         self.history.currentIndexChanged.connect(self.view_record)
+
+    def teach(self):
+        from .teach import record
+
+        target = self.target.currentData()
+        screen = self.display.currentData()
+        if self.worker or not target or not screen:
+            self.details.setPlainText("Choose a display and one app under Controls first.")
+            return
+        name, ok = QInputDialog.getText(
+            self,
+            "Record routine",
+            "Record clicks and search field changes in "
+            + target.name
+            + " for up to 60 seconds. Only control labels and placeholders are saved. Choose a routine name.",
+        )
+        if not ok or not name.strip():
+            return
+        self.teach_button.hide()
+        self.save_button.show()
+        self.details.setPlainText(
+            "Recording " + target.name + " locally. Click named controls, then Finish. Stop discards this recording."
+        )
+        self.begin("teach", lambda: asyncio.run(record(screen, target, name.strip(), self.discard, self.finish)))
+
+    def clear_routines(self):
+        if (
+            not self.worker
+            and QMessageBox.question(
+                self,
+                "Clear routines",
+                "Delete all saved routines?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            == QMessageBox.StandardButton.Yes
+        ):
+            self.store.clear("routine")
+            self.routine_list.clear()
+
+    def replay(self):
+        from .teach import materialize
+
+        entry = self.routine_list.currentData()
+        target = self.target.currentData()
+        if self.worker or not entry:
+            return
+        if not target or target.name != entry["plan"]["target"] or self.mode.currentIndex() not in (0, 2) or self._demo:
+            self.details.setPlainText(
+                "Select " + entry["plan"]["target"] + " and Preview or Background under Controls."
+            )
+            return
+        term = ""
+        if any("word" in step for step in entry["plan"]["steps"]):
+            term, ok = QInputDialog.getText(self, "Routine variable", "One public search word")
+            if not ok:
+                return
+        try:
+            recipe = materialize(entry, term)
+        except ValueError as exc:
+            self.details.setPlainText(str(exc))
+            return
+        self.editor.setPlainText("run " + entry["name"])
+        self.submit(recipe=recipe, controls=entry["controls"])
 
     def view_record(self, index):
         self.details.setPlainText(self.records[index][2] if index >= 0 else "")
@@ -717,6 +790,8 @@ class Workspace(Floating):
             self.remember.setEnabled(False)
             return
         try:
+            for entry in self.store.read("routine"):
+                self.routine_list.addItem(entry["name"], entry)
             if self.store.read("remember"):
                 self.remember.setChecked(True)
                 self.records = [tuple(item) for item in self.store.read("history")]
@@ -874,7 +949,7 @@ class Workspace(Floating):
         finally:
             request.decide(False)
 
-    def submit(self, *, handsfree=False):
+    def submit(self, *, handsfree=False, recipe=None, controls=None):
         if self.worker or (handsfree and self._demo):
             return
         self.fold()
@@ -908,6 +983,7 @@ class Workspace(Floating):
                 draw=lambda c, f: self.worker.mark.emit(c, f, session.screen),
                 typed_line=self.typed_line,
             )
+            session.recipe, session.controls = recipe, controls
             session.voice_model = self.speech.currentData()
             self.overlay.clear()
             if not session.demo:
@@ -1117,7 +1193,32 @@ class Workspace(Floating):
             self.info.show()
             self.sync_log()
             self.dock(self.screen(), center)
-        if self.operation == "install":
+        if self.operation == "teach":
+            self.teach_button.show()
+            self.save_button.hide()
+            self.state.setText("Ready")
+            self.details.setPlainText(worker.error or "Recording discarded.")
+            if worker.value and not self.discard.is_set():
+                entry = worker.value
+                summary = "\n".join(f"{s['action']} · {s['label']}" for s in entry["plan"]["steps"])
+                if (
+                    QMessageBox.question(
+                        self,
+                        "Save recording?",
+                        "Review all captured steps before saving.\n" + summary,
+                        QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
+                        QMessageBox.StandardButton.Cancel,
+                    )
+                    == QMessageBox.StandardButton.Save
+                ):
+                    try:
+                        self.store.add("routine", entry)
+                        self.routine_list.insertItem(0, entry["name"], entry)
+                        self.routine_list.setCurrentIndex(0)
+                        self.details.setPlainText(summary)
+                    except Exception:
+                        self.details.setPlainText("Could not encrypt recording.")
+        elif self.operation == "install":
             self.voice_log.setText(worker.error or "Download verified.")
             self.state.setText("Ready")
             self.voice_status()

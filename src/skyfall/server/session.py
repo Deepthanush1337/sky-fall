@@ -1010,13 +1010,10 @@ class Session:
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
-            if (
-                intent is not None
-                and self.mode != "guide"
-                and (intent.kind != "notepad" or "windows.editor" in self.capabilities)
-            ):
+            if intent is not None and (intent.kind != "notepad" or "windows.editor" in self.capabilities):
                 return self.start_instant(text, intent, mode, decider, user=user)
-        self.require_key(provider or self.cfg.provider)
+        if not routine or "windows.editor" not in self.capabilities:
+            self.require_key(provider or self.cfg.provider)
         # A scripted planner (fake:demo and friends) replays fixed clicks and
         # keys without looking at the screen: never let them reach a real app.
         if scripted(provider or self.cfg.provider) and not self.scripted_ok(mode or self.mode):
@@ -1134,6 +1131,10 @@ class Session:
                         if result is None:
                             if self.guard_tripped() or self.stopping:
                                 raise ValueError("capture stopped")
+                            if "windows.editor" in self.capabilities:
+                                raise ValueError(
+                                    "Could not match the next routine control. Inspect the app before continuing."
+                                )
                             hint = routines.handoff(b, routine)
                             b = self.planning = self.brain(planning=True)
                             b.hints.append(hint)

@@ -85,7 +85,18 @@ class Surface:
             env={
                 k: v
                 for k, v in os.environ.items()
-                if k.upper() in ("SYSTEMROOT", "WINDIR", "USERPROFILE", "TEMP", "TMP", "LOCALAPPDATA")
+                if k.upper()
+                in (
+                    "SYSTEMROOT",
+                    "WINDIR",
+                    "USERPROFILE",
+                    "TEMP",
+                    "TMP",
+                    "LOCALAPPDATA",
+                    "SKYFALL_REDACT_RECTS",
+                    "SKYFALL_NEVER_SHARE",
+                    "SKYFALL_SCAN_TEXT",
+                )
             },
         )
         return cls(proc)
@@ -114,7 +125,8 @@ class Surface:
     async def close(self):
         self.process.stdin.close()
         try:
-            await asyncio.wait_for(self.process.wait(), 1)
+            async with asyncio.timeout(1):
+                await self.process.wait()
         except TimeoutError:
             self.process.kill()
             await self.process.wait()
@@ -222,3 +234,29 @@ async def launch(name, stop):
             if not stop.stopped and foreground()[0] == token:
                 return token, path.stem
     raise RuntimeError("Could not verify the app in the foreground. No keys were sent.")
+
+
+def focused_control(token):
+    """Return the focus handle and screen-space caret (or control) bounds, never its text."""
+    from ctypes import wintypes as t
+    import win32gui
+    import win32process
+
+    class GuiInfo(ctypes.Structure):
+        _fields_ = (
+            [("size", t.DWORD), ("flags", t.DWORD)]
+            + [(k, t.HWND) for k in ("active", "focus", "capture", "menu", "move", "caret")]
+            + [("rect", t.RECT)]
+        )
+
+    info = GuiInfo()
+    info.size = ctypes.sizeof(info)
+    if not token or not ctypes.windll.user32.GetGUIThreadInfo(0, ctypes.byref(info)) or info.active != token >> 32:
+        raise RuntimeError("Foreground window changed. Stopped.")
+    hwnd = info.focus or info.active
+    if win32process.GetWindowThreadProcessId(hwnd)[1] != token & 0xFFFFFFFF:
+        raise RuntimeError("Unknown focused process. Stopped.")
+    if info.caret == hwnd:
+        x, y = win32gui.ClientToScreen(hwnd, (info.rect.left, info.rect.top))
+        return hwnd, (x, y, x + 1, y + 1)
+    return hwnd, win32gui.GetWindowRect(hwnd)

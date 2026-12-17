@@ -12,6 +12,7 @@ from ..redact import redact
 from ..safety.gate import SENSITIVE_FIELD, SafetyGate, fast_name_ok
 
 MAX_STEPS = 40
+ROUTINE_ROLES = ACTIONABLE | {"button", "field", "link", "checkbox", "radio", "tab", "menuitem", "row", "cell"}
 
 
 def _public_line(value: Any, limit: int) -> bool:
@@ -27,7 +28,9 @@ def _public_line(value: Any, limit: int) -> bool:
 def _search_field(el: dict) -> bool:
     # Unknown focus, a dialog, or a credential-like alias rules out recording
     # the whole task, including its request. Check again against the live field.
-    return SafetyGate.fast_field(el) and (el["role"] == "AXSearchField" or "search" in element_name(el).casefold())
+    return SafetyGate.fast_field({**el, "role": "AXTextField"} if el.get("role") == "field" else el) and (
+        el["role"] == "AXSearchField" or "search" in element_name(el).casefold()
+    )
 
 
 def _word(request: str, index: int | None) -> str:
@@ -70,7 +73,7 @@ class Step:
         if not isinstance(data, dict):
             raise ValueError("invalid routine step")
         action, role, label = data.get("action"), data.get("role"), data.get("label")
-        if action not in ("press", "focus", "type", "plan") or not isinstance(role, str) or role not in ACTIONABLE:
+        if action not in ("press", "focus", "type", "plan") or not isinstance(role, str) or role not in ROUTINE_ROLES:
             raise ValueError("invalid routine action or role")
         if not _public_line(label, 200):
             raise ValueError("invalid routine label")
@@ -156,7 +159,7 @@ class Recording:
             except ValueError:
                 self.eligible = False
                 return
-        if not el or el["role"] not in ACTIONABLE or not element_name(el) or element_dialog(el):
+        if not el or el["role"] not in ROUTINE_ROLES or not element_name(el) or element_dialog(el):
             self.steps.append(Step("plan"))  # never reuse bare coordinates or key sequences
         else:
             self.steps.append(Step(action, el["role"], element_name(el), word))

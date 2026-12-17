@@ -223,7 +223,7 @@ const CONTENT: [&str; 2] = ["text", "image"];
 pub fn element_table(roots: &[AxNode], binding: TargetBinding, frame: [u32; 2]) -> (Vec<AxElement>, bool) {
     let mut found: Vec<(u8, &AxNode)> = Vec::new();
     fn walk<'a>(n: &'a AxNode, binding: TargetBinding, frame: [u32; 2], out: &mut Vec<(u8, &'a AxNode)>) {
-        if n.secure || n.owner != Some(binding) {
+        if crate::firewall::protected(n) || n.owner != Some(binding) {
             return; // the whole subtree
         }
         let (cx, cy) = (n.rect[0] + n.rect[2] / 2, n.rect[1] + n.rect[3] / 2);

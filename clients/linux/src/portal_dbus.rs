@@ -390,6 +390,7 @@ impl Capture for PortalCapture {
             (true, Some(t)) if self.session.stream.source_type == Some(portal::SOURCE_WINDOW) => Some(t),
             (true, _) => return Err("Private mode without a window stream".into()),
         };
+        pixels::protect(&mut canvas, plan.region, owner, || None)?;
         let canvas = canvas.fit_width(pixels::MAX_FRAME_WIDTH);
         Ok(Frame {
             jpeg: canvas.jpeg(pixels::JPEG_QUALITY)?,

@@ -381,7 +381,8 @@ impl Capture for WinCapture {
         let Some(keep) = &plan.keep else {
             // Full screen: the monitor, cropped to the plan's region.
             let (img, rect) = self.monitor_stream(display)?;
-            let img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            let mut img = frame::crop(img, [rect[0] as f64, rect[1] as f64], plan.region)?;
+            protect(&mut img, plan.region, None)?;
             return self.encode(img, None);
         };
         // Private mode: only the bound instance's own windows, each from its
@@ -433,22 +434,45 @@ impl Capture for WinCapture {
             })
             .collect();
         let mut img = frame::composite(plan.region, &layers);
-        use skyfall_client_core::{backend::Accessibility, privacy::AxNode};
-        fn mask(nodes: &[AxNode], img: &mut Bgra) -> Result<(), String> {
-            for node in nodes {
-                if node.secure {
-                    img.mask(node.rect)?;
-                } else {
-                    mask(&node.children, img)?;
-                }
-            }
-            Ok(())
-        }
-        let nodes = super::ax::WinAx::new(false)?.tree(target, plan.region, [img.width, img.height])?;
-        if nodes.is_empty() || probe::start_time(target.pid) != Some(target.start_time) {
-            return Err("capture: cannot verify protected fields".into());
-        }
-        mask(&nodes, &mut img)?;
+        protect(&mut img, plan.region, Some(target))?;
         self.encode(img, Some(target))
     }
+}
+
+fn protect(img: &mut Bgra, region: [f64; 4], target: Option<TargetBinding>) -> Result<(), String> {
+    use skyfall_client_core::{backend::Accessibility, firewall};
+    let policy = firewall::Policy::load()?;
+    let size = [img.width, img.height];
+    let mut masks = policy.mapped(region, size);
+    let mut apps = std::collections::HashSet::new();
+    if let Some(t) = target {
+        apps.insert(t);
+    } else if !policy.apps.is_empty() || policy.scan {
+        for w in probe::raw_windows().into_iter().filter(|w| w.on_screen()) {
+            let (pid, _) = winlist::owner(&w);
+            if let Some(start_time) = probe::start_time(pid) {
+                apps.insert(TargetBinding { pid, start_time });
+            } else {
+                masks.push(firewall::map(w.rect(), region, size));
+            }
+        }
+    }
+    for app in apps {
+        let path = probe::image_path(app.pid).ok_or("privacy: cannot identify process")?;
+        let name = path.rsplit('\\').next().ok_or("privacy: missing image name")?;
+        if policy.deny(name) {
+            return Err("privacy: excluded app in capture".into());
+        }
+        if target.is_some() || policy.scan {
+            let nodes = super::ax::WinAx::new(false)?.tree(app, region, size)?;
+            if nodes.is_empty() || probe::start_time(app.pid) != Some(app.start_time) {
+                return Err("capture: cannot verify protected fields".into());
+            }
+            firewall::masks(&nodes, &mut masks)?;
+        }
+    }
+    for r in masks {
+        img.mask(r)?;
+    }
+    Ok(())
 }

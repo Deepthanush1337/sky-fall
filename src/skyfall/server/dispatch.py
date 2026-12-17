@@ -542,7 +542,15 @@ class SessionBrain(Brain):
             # A previous click may have succeeded. Its screen cannot verify the refused step.
             self._refused_turn = True
             self.interrupt("command rejected")
-            if error == "stale_target":
+            if error == "postcondition_failed" and self._recoveries < MAX_RECOVERIES:
+                self._uncertain_action = True
+                self._recoveries += 1
+                self.feedback.append(
+                    "Input may have posted but the target did not change. Inspect the latest screen and elements. Do not repeat the action. Ask the user if uncertain."
+                )
+                if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
+                    self.killswitch.trigger("no fresh frame for verification")
+            elif error == "stale_target":
                 if not await s.ring.wait_for(lambda f: f.seq > frame.seq, 5):
                     self.killswitch.trigger("no fresh frame")
             elif (hint := recoverable(error, s.mode)) and self._recoveries < MAX_RECOVERIES:
@@ -555,6 +563,7 @@ class SessionBrain(Brain):
         elif cmd.verb == "note":
             await s.publish_tasks()
         elif cmd.verb in MUTATING:
+            self._uncertain_action = False
             self._recoveries = 0
             if self.recording is not None and timing.extra.get("verdict") in ("allow", "confirm"):
                 hit = None

@@ -4,11 +4,43 @@ import subprocess
 import asyncio
 import io
 import json
+import os
 from skyfall.desktop import native
 from skyfall.capture.displays import pick_display
 from skyfall.server.session import HEADER
 from PIL import Image
 import win32gui
+
+
+async def privacy(screen, app):
+    filters = {"SKYFALL_REDACT_RECTS": "120,120,250,100", "SKYFALL_NEVER_SHARE": app.name}
+    for key, value in filters.items():
+        previous = os.environ.get(key)
+        os.environ[key] = value
+        try:
+            child = await native.Surface.start(screen, app, False)
+            try:
+                try:
+                    packets = await child.exchange()
+                except RuntimeError as exc:
+                    if key != "SKYFALL_NEVER_SHARE" or "excluded app" not in str(exc):
+                        raise
+                    print("Excluded process held")
+                else:
+                    assert key == "SKYFALL_REDACT_RECTS"
+                    im = Image.open(io.BytesIO(packets[0][HEADER.size :]))
+                    x, y = packets[1]["data"]["region"][:2]
+                    x, y = int(140 - x), int(140 - y)
+                    assert x >= 0 and y >= 0 and x + 150 < im.width and y + 60 < im.height
+                    assert im.crop((x, y, x + 150, y + 60)).convert("L").getextrema()[1] < 12
+                    print("Pinned region black")
+            finally:
+                await child.close()
+        finally:
+            if previous is None:
+                del os.environ[key]
+            else:
+                os.environ[key] = previous
 
 
 async def test():
@@ -62,6 +94,7 @@ async def test():
             print("UIA field and button verified.")
         finally:
             await child.close()
+        await privacy(screen, app)
     finally:
         if proc.poll() is None:
             proc.terminate()

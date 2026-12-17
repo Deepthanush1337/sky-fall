@@ -373,14 +373,16 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// The fields to mask, or nil when this frame is held.
     func maskFields(_ scope: SecureFieldMask.Scope) -> [CGRect]? {
-        switch secureFields(scope) {
+        let extra = PrivacyRules.current?.regions(scope)
+        let verdict: SecureFieldMask.Verdict = extra == nil ? .hold(.privacy) : secureFields(scope)
+        switch verdict {
         case .mask(let fields):
             if lastHold != nil { onLog?("frames resumed: password fields can be hidden again") }
             lastHold = nil
             if holdReported != nil { onHold?(nil, holdSince ?? 0) }
             holdSince = nil
             holdReported = nil
-            return fields
+            return fields + (extra ?? [])
         case .hold(let why):
             let now = clock.now()
             let since = holdSince ?? now

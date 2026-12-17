@@ -92,6 +92,7 @@ class Session:
         if self.mode == "background" and not target:
             raise ValueError("Select an app for Background mode.")
         self.target = target
+        self.recipe = None
         self.prompt = prompt
         self.draw = draw
         self.typed_line = typed_line or TypedLine()

@@ -43,6 +43,7 @@ public final class SecureFieldMask: @unchecked Sendable {
     }
 
     public enum Hold: String, Equatable, Sendable {
+        case privacy = "frame held: local privacy rules"
         case focusedUnknown = "frame held: the focused element may be a password field and could not be checked"
         case noBounds = "frame held: focused password field has no bounds"
         case noAccess = "frame held: Accessibility is off, so password fields cannot be hidden"
@@ -53,6 +54,7 @@ public final class SecureFieldMask: @unchecked Sendable {
         /// What the overlay says: "a password field" only when one is focused.
         public var overlayText: String {
             switch self {
+            case .privacy: return "Sharing paused by your local privacy rules"
             case .noAccess: return "Allow Accessibility to share the screen"
             case .noBounds: return "Screen paused: a password field is focused"
             case .focusedUnknown: return "Skyfall can't check the focused field for a password. Click into the app to continue."
@@ -781,6 +783,18 @@ public final class SecureFieldMask: @unchecked Sendable {
                 if case .value(let f) = frame(el), [f.origin.x, f.origin.y, f.size.width, f.size.height].allSatisfy(\.isFinite),
                    f.size.width > 0, f.size.height > 0 { out.rects.append(f) }
                 continue  // nothing under a password field is read
+            }
+            if PrivacyRules.current?.scan == true,
+               [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].contains(where: {
+                   PrivacyRules.sensitive(text(string(el, $0)))
+               }) {
+                guard case .value(let f) = frame(el), f.width > 0, f.height > 0,
+                      [f.minX, f.minY, f.width, f.height].allSatisfy(\.isFinite) else {
+                    out.capped = true
+                    break
+                }
+                out.rects.append(f)
+                continue
             }
             stack += tagged(elements(el, kAXChildrenAttribute))
         }

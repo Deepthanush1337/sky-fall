@@ -191,6 +191,59 @@ pub fn to_canvas(rect: [f64; 4], region: [f64; 4], size: [u32; 2]) -> [i64; 4] {
 pub const MAX_FRAME_WIDTH: u32 = 1920;
 pub const JPEG_QUALITY: u8 = 70;
 
+#[cfg(target_os = "linux")]
+pub fn protect(
+    canvas: &mut Canvas,
+    region: [f64; 4],
+    owner: Option<skyfall_client_core::privacy::TargetBinding>,
+    windows: impl FnOnce() -> Option<Vec<skyfall_client_core::privacy::TargetBinding>>,
+) -> Result<(), String> {
+    use skyfall_client_core::{backend::Accessibility, firewall};
+    let policy = firewall::Policy::load()?;
+    let frame = [canvas.width, canvas.height];
+    let mut masks = policy.mapped(region, frame);
+    if policy.scan || !policy.apps.is_empty() {
+        let apps = if let Some(target) = owner {
+            vec![target]
+        } else {
+            windows().ok_or("privacy: no reliable window list")?
+        };
+        if apps.is_empty() {
+            return Err("privacy: missing window identities".into());
+        }
+        for app in apps.into_iter().collect::<std::collections::HashSet<_>>() {
+            let names = crate::proc::names(app.pid);
+            if names.is_empty() || names.iter().any(|n| policy.deny(n)) {
+                return Err("privacy: excluded or unknown app".into());
+            }
+            if policy.scan {
+                let mut ax = crate::ax::AtspiAx::new(
+                    crate::atspi_dbus::DbusSource::connect()?,
+                    Box::new(crate::proc::ProcProbe),
+                );
+                let nodes = ax.tree(app, region, frame)?;
+                if nodes.is_empty() {
+                    return Err("privacy: application did not provide accessible elements".into());
+                }
+                firewall::masks(&nodes, &mut masks)?;
+            }
+        }
+    }
+    for [x, y, w, h] in masks {
+        let lo = |a: i64| a.saturating_sub(5).max(0) as usize;
+        let hi = |a: i64, b: i64, m: u32| a.saturating_add(b).saturating_add(5).clamp(0, m as i64) as usize;
+        let end = hi(x, w, canvas.width);
+        if lo(x) >= end {
+            continue;
+        }
+        for row in lo(y)..hi(y, h, canvas.height) {
+            let pos = row * canvas.width as usize;
+            canvas.rgb[(pos + lo(x)) * 3..(pos + end) * 3].fill(0);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

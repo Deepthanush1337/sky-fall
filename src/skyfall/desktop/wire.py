@@ -7,6 +7,7 @@ from contextlib import AsyncExitStack
 import hmac
 from io import BytesIO
 import json
+import os
 import secrets
 from types import SimpleNamespace
 import uuid
@@ -26,7 +27,7 @@ from ..providers._http import aclose_all
 from ..server import Hub, OWNER_APP_ROLE, OWNER_BRAIN_ROLE, owner_proof, take_owner_token
 from ..server.session import HEADER
 from ..types import DisplayGeometry, Frame
-from . import native
+from . import native, verify
 
 
 def proof_ok(token, nonce, data):
@@ -56,7 +57,8 @@ class DesktopClient:
         self.confirming = False
         self.session_id = None
         self.last_table = None
-        self.ui = None
+        self.pending_check = False
+        self.step_index = 0
 
     async def send(self, kind, **data):
         await self.ws.send(
@@ -97,13 +99,20 @@ class DesktopClient:
             owner_nonce=nonce,
             owner_proof=owner_proof(token, OWNER_APP_ROLE, nonce),
         )
-        event = json.loads(await asyncio.wait_for(self.ws.recv(), 5))
+        async with asyncio.timeout(5):
+            event = json.loads(await self.ws.recv())
         if event["type"] != "session.created" or not proof_ok(token, nonce, event["data"]):
             raise RuntimeError("The local brain did not prove its identity. Nothing shared.")
         self.session_id = event["data"]["session"]
         if self.real and (s.target or native.surface_binary()):
             self.surface = await native.Surface.start(screen, s.target, s.mode == "background")
             stack.push_async_callback(self.surface.close)
+        if (
+            self.real
+            and not self.surface
+            and any(os.getenv(k) for k in ("SKYFALL_REDACT_RECTS", "SKYFALL_NEVER_SHARE", "SKYFALL_SCAN_TEXT"))
+        ):
+            raise RuntimeError("Native privacy filters are unavailable. Sharing paused.")
         if s.target and not self.surface:
             raise RuntimeError("Single-app capture unavailable. Nothing shared.")
         if s.live:
@@ -118,7 +127,11 @@ class DesktopClient:
         self.executor.user_event_count = lambda: self.events
         stack.callback(self.executor.release_all)
         await self.capture()
-        await self.send("input.text.append", text=s.task)
+        if s.recipe:
+            await self.send("routines.set", routines=[s.recipe])
+            await self.send("input.text.append", text=s.task, routine_only=True)
+        else:
+            await self.send("input.text.append", text=s.task)
 
     def takeover(self, kind, keycode=None, at=None):
         if self.confirming:
@@ -166,6 +179,7 @@ class DesktopClient:
             raise RuntimeError("Stopped before sharing.")
         if self.real:
             self.identity, path = native.foreground()
+            self.frames[self.seq].meta["foreground"] = self.identity
             await self.send(
                 "client.state",
                 held=self.executor.held.keys,
@@ -207,7 +221,71 @@ class DesktopClient:
         finally:
             self.confirming = False
 
+    async def sample(self, item, previous=None):
+        await self.capture()
+        if self.s.target:
+            window, focus, rect = self.s.target.pid, 0, ()
+        else:
+            window = self.identity
+            focus, rect = native.focused_control(window)
+        return verify.checkpoint(
+            self.frames[self.seq], item, window, focus, rect, self.last_table, previous.crop if previous else None
+        )
+
     async def apply(self, item):
+        verb = item["line"].split(maxsplit=1)[0]
+        if not (self.real and self.s.live and verb in ("click", "press", "type", "focus")):
+            return await self.post(item)
+        if self.s.recipe:
+            from ..commands import element_name
+
+            node = next(
+                (
+                    e
+                    for e in (self.last_table or {}).get("elements", [])
+                    if e.get("n") == item.get("element", {}).get("n")
+                ),
+                None,
+            )
+            ref = self.s.controls[self.step_index]
+            if not node or node["role"] != ref["role"]:
+                raise RuntimeError("Routine target changed. Stopped.")
+            w, h = self.last_table["frame"]
+            x, y = ref["anchor"]
+            if (
+                element_name(node) != ref["name"]
+                or node.get("id", "") != ref["automation_id"]
+                or abs((node["x"] + node["w"] / 2) / w - x) > 0.25
+                or abs((node["y"] + node["h"] / 2) / h - y) > 0.25
+            ):
+                if not await self.confirm(
+                    {"summary": "Routine control changed. Use " + element_name(node)[:100] + " instead?"}
+                ):
+                    raise RuntimeError("Routine cancelled.")
+            self.step_index += 1
+        if self.pending_check:
+            if not await self.confirm(
+                {"summary": "Previous action could not be verified. Allow this new step? " + item["line"][:160]}
+            ):
+                raise RuntimeError("Stopped after an unverified action.")
+        before = await self.sample(item)
+        if not self.s.target:
+            original = self.frames.get(item["frame_seq"])
+            expected = self.bound or (original and original.meta.get("foreground"))
+            if before.window != expected or native.foreground()[0] != expected:
+                raise RuntimeError("Focus drifted since planning. No input sent.")
+        result = await self.post(item)
+        for delay in (0.075, 0.18, 0.32):
+            await asyncio.sleep(delay)
+            after = await self.sample(item, before)
+            if before.changed(after, verb) or (verb == "type" and self.verified):
+                self.pending_check = False
+                return result
+        self.pending_check = True
+        self.verified = False
+        raise verify.Unchanged("No observable change. Paused to inspect the target.")
+
+    async def post(self, item):
         s = self.s
         if item.get("mode") != s.mode or s.stop.stopped:
             raise ValueError("Wrong mode or cancelled.")
@@ -248,7 +326,9 @@ class DesktopClient:
             return {"via": "open", "opened_app": app}
         if self.real and self.bound and native.foreground()[0] != self.bound:
             raise ValueError("The opened app lost focus. No keys sent.")
-        editor = cmd.verb == "type" and self.bound and native.foreground()[1].name.lower() == "notepad.exe"
+        editor = (
+            cmd.verb == "type" and self.bound and getattr(native.foreground()[1], "name", "").lower() == "notepad.exe"
+        )
         if editor:
             for _ in range(30):
                 if s.stop.stopped or native.foreground()[0] != self.bound:
@@ -301,7 +381,8 @@ class DesktopClient:
                 await self.capture()
                 refresh = self.clock.now() + 0.25
             try:
-                event = json.loads(await asyncio.wait_for(self.ws.recv(), 0.08))
+                async with asyncio.timeout(0.08):
+                    event = json.loads(await self.ws.recv())
             except TimeoutError:
                 continue
             kind, d = event["type"], event["data"]
@@ -311,6 +392,15 @@ class DesktopClient:
                 for item in d["cmds"]:
                     try:
                         observed = await self.apply(item)
+                    except verify.Unchanged as exc:
+                        s("  REFUSED " + str(exc))
+                        await self.send(
+                            "computer.command.results",
+                            results=[
+                                dict(cmd_id=item["cmd_id"], at=self.clock.now(), ok=False, error="postcondition_failed")
+                            ],
+                        )
+                        break
                     except Exception as exc:
                         s("  REFUSED " + str(exc))
                         await self.send(
@@ -347,6 +437,8 @@ class DesktopClient:
                 if d["state"] == "stopped":
                     raise RuntimeError("Task interrupted.")
             elif kind == "computer.label.updated" and self.seen and d["label"] == "Listening":
+                if self.pending_check:
+                    raise RuntimeError("Previous action could not be verified. Check the target.")
                 if s.live and not self.mutations and not self.asked:
                     raise RuntimeError("No action was carried out. The model returned no usable steps.")
                 if not s.live:

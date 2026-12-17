@@ -1,0 +1,63 @@
+"""Local postconditions. Only an acknowledgement or refusal crosses the wire."""
+
+from dataclasses import dataclass
+from hashlib import blake2s
+from io import BytesIO
+
+from PIL import Image
+
+
+class Unchanged(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    window: int
+    focus: int
+    rect: tuple
+    element: tuple
+    value: bytes | None
+    pixels: bytes
+    crop: tuple
+
+    def changed(self, new, verb):
+        if new.window != self.window:
+            raise RuntimeError("The foreground window changed. Stopped before the next command.")
+        if verb == "type":
+            if new.focus != self.focus or new.element != self.element:
+                raise RuntimeError("The field changed while typing. Check the app before retrying.")
+            if self.value is not None:
+                return new.value is not None and self.value != new.value
+        return (self.focus, self.rect, self.element, self.value, self.pixels) != (
+            new.focus,
+            new.rect,
+            new.element,
+            new.value,
+            new.pixels,
+        )
+
+
+def checkpoint(frame, item, window, focus, rect, table, crop=None):
+    point = item.get("target")
+    node = next((e for e in (table or {}).get("elements", []) if e.get("n") == item.get("element", {}).get("n")), {})
+    identity = tuple(node.get(k) for k in ("id", "role", "x", "y", "w", "h"))
+    value = node.get("value")
+    if value is not None:
+        value = blake2s(value.encode()).digest()
+    if crop is None:
+        if point:
+            x, y = point["x"], point["y"]
+        elif rect:
+            screen = frame.display
+            x = int((rect[0] + rect[2] - 2 * screen.x) * frame.width / (2 * screen.width_pt))
+            y = int((rect[1] + rect[3] - 2 * screen.y) * frame.height / (2 * screen.height_pt))
+        else:
+            raise RuntimeError("Cannot identify the focused control. No input sent.")
+        if not (0 <= x < frame.width and 0 <= y < frame.height):
+            raise RuntimeError("Target is outside the shared display.")
+        crop = (max(x - 100, 0), max(y - 50, 0), min(x + 100, frame.width), min(y + 50, frame.height))
+    with Image.open(BytesIO(frame.jpeg)) as im:
+        area = im.crop(crop).convert("L").resize((64, 32))
+        digest = blake2s(area.tobytes()).digest()
+    return Checkpoint(window, focus, rect, identity, value, digest, crop)

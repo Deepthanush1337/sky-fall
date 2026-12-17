@@ -487,6 +487,7 @@ class Brain:
         self.last_point = None  # PointResult of the last `point` line
         self._inspected = False  # guide: this turn asked to inspect, so another turn follows
         self._showed = False  # guide: this turn had a line that was not refused
+        self._uncertain_action = False
         self._refused_turn = False  # background: a global shortcut was refused, skip the rest of the turn
         # Mouse drawing this turn (commands.MAX_STROKES_PER_TURN, MAX_STROKE_POINTS):
         # strokes started, move points in the stroke held now, and whether a
@@ -2285,6 +2286,7 @@ class Brain:
             early = None
             if (
                 self._turn_mutated
+                and not self._uncertain_action
                 and not self._refused_turn  # let the planner act on the refusal before judging completion
                 and not self._stroke_capped  # a drawing cut at the stroke limit is not finished
                 and self.cfg.early_done_threshold is not None
@@ -2371,6 +2373,9 @@ class Brain:
                 self._log("asked", turn=turn, said=self.said[-1])
                 break
             if self._done_summary is not None:
+                if self._uncertain_action:
+                    result.status, result.error = "unverified", "The last input had no observable effect."
+                    break
                 summary = self._done_summary
                 acted = self._last_mutating_cmd is not None
                 if (self.cfg.verify_done or acted) and await self._settle():

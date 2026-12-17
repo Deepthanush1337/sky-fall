@@ -1,0 +1,168 @@
+//! Local only. Reject malformed rules, and filter matching accessibility data as well as pixels.
+use crate::privacy::AxNode;
+
+type Rect = [i64; 4];
+
+#[derive(Default)]
+pub struct Policy {
+    pub pins: Vec<Rect>,
+    pub apps: Vec<String>,
+    pub scan: bool,
+}
+
+impl Policy {
+    pub fn load() -> Result<Self, String> {
+        fn value(key: &str) -> Result<String, String> {
+            std::env::var_os(key)
+                .unwrap_or_default()
+                .into_string()
+                .map_err(|_| format!("invalid {key}"))
+        }
+        Self::parse(
+            &value("SKYFALL_REDACT_RECTS")?,
+            &value("SKYFALL_NEVER_SHARE")?,
+            &value("SKYFALL_SCAN_TEXT")?,
+        )
+    }
+
+    pub fn parse(regions: &str, apps: &str, scan: &str) -> Result<Self, String> {
+        let mut p = Self {
+            scan: match scan {
+                "" | "0" => false,
+                "1" => true,
+                _ => return Err("invalid text scan option".into()),
+            },
+            ..Self::default()
+        };
+        if !apps.is_empty() {
+            for name in apps.split(',') {
+                let clean = name.trim().to_lowercase();
+                if clean.is_empty() || clean.contains(['\\', '/']) {
+                    return Err("expected executable names".into());
+                }
+                p.apps.push(clean);
+            }
+        }
+        if !regions.is_empty() {
+            for value in regions.split(';') {
+                let r: Vec<_> = value
+                    .split(',')
+                    .map(|s| s.trim().parse::<i32>().map(i64::from))
+                    .collect::<Result<_, _>>()
+                    .map_err(|_| "invalid redact region")?;
+                if r.len() != 4 || r[2] <= 0 || r[3] <= 0 {
+                    return Err("invalid redact dimensions".into());
+                }
+                p.pins.push([r[0], r[1], r[2], r[3]]);
+            }
+        }
+        Ok(p)
+    }
+
+    pub fn deny(&self, name: &str) -> bool {
+        let n = name.to_lowercase();
+        self.apps
+            .iter()
+            .any(|a| a.trim_end_matches(".exe") == n.trim_end_matches(".exe"))
+    }
+
+    pub fn mapped(&self, region: [f64; 4], frame: [u32; 2]) -> Vec<Rect> {
+        self.pins
+            .iter()
+            .map(|r| map(r.map(|n| n as f64), region, frame))
+            .collect()
+    }
+}
+
+pub fn map(r: [f64; 4], region: [f64; 4], frame: [u32; 2]) -> Rect {
+    let sx = frame[0] as f64 / region[2];
+    let sy = frame[1] as f64 / region[3];
+    [
+        ((r[0] - region[0]) * sx).floor() as i64,
+        ((r[1] - region[1]) * sy).floor() as i64,
+        (r[2] * sx).ceil() as i64,
+        (r[3] * sy).ceil() as i64,
+    ]
+}
+
+pub fn sensitive(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if ["sk-", "ghp_", "aiza", "bearer "]
+        .iter()
+        .any(|prefix| lower.contains(prefix))
+    {
+        return true;
+    }
+    let mut digits = 0;
+    for c in text.chars() {
+        if c.is_ascii_digit() {
+            digits += 1;
+            if digits >= 13 {
+                return true;
+            }
+        } else if c != ' ' && c != '-' {
+            digits = 0;
+        }
+    }
+    false
+}
+
+pub fn protected(node: &AxNode) -> bool {
+    node.secure
+        || [&node.title, &node.label, &node.id, &node.value, &node.placeholder]
+            .into_iter()
+            .flatten()
+            .any(|s| sensitive(s))
+}
+
+pub fn masks(nodes: &[AxNode], out: &mut Vec<Rect>) -> Result<(), String> {
+    for node in nodes {
+        if protected(node) {
+            if node.rect[2] <= 0 || node.rect[3] <= 0 {
+                return Err("protected field without bounds".into());
+            }
+            out.push(node.rect);
+        } else {
+            masks(&node.children, out)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn hide(nodes: &mut [AxNode], pins: &[Rect]) {
+    for n in nodes {
+        let [x, y, w, h] = n.rect;
+        if pins.iter().any(|&[a, b, c, d]| {
+            x < a.saturating_add(c) && a < x.saturating_add(w) && y < b.saturating_add(d) && b < y.saturating_add(h)
+        }) {
+            // Containers can span the whole frame. Drop the entire subtree rather than leak a label.
+            n.secure = true;
+        } else {
+            hide(&mut n.children, pins);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_masks() {
+        for text in [
+            "sk-example",
+            "ghp_example",
+            "AIzaExample",
+            "BEARER example",
+            "1234 5678 9012 3456",
+        ] {
+            assert!(sensitive(text));
+        }
+        assert!(!sensitive("hello world"));
+        let p = Policy::parse("-90,24,50,120;0,0,5,5", "Calendar,notes.exe", "1").unwrap();
+        assert!(p.deny("CALENDAR.exe") && p.deny("Notes") && !p.deny("notepad"));
+        assert_eq!(p.mapped([-100., 20., 200., 200.], [100, 100])[0], [5, 2, 25, 60]);
+        for invalid in ["", "1,2,3", "1,2,3,0", "1,2,-3,4", "x,0,2,2"] {
+            assert!(Policy::parse(&format!("{invalid};1,1,1,1"), "", "").is_err());
+        }
+    }
+}

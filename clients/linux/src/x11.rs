@@ -571,7 +571,13 @@ impl Capture for X11Capture {
     }
 
     fn grab(&mut self, display: u32, plan: &CapturePlan) -> Result<Frame, String> {
-        let (canvas, owner) = self.grab_canvas(display, plan)?;
+        let (mut canvas, owner) = self.grab_canvas(display, plan)?;
+        pixels::protect(&mut canvas, plan.region, owner, || {
+            let list = self.x.list();
+            let visible: Vec<_> = list.into_iter().filter(|w| w.viewable && !w.hidden).collect();
+            let bound = windows::owned(&visible, &self.probe);
+            (visible.len() == bound.len()).then(|| bound.into_iter().map(|o| o.owner).collect())
+        })?;
         let canvas = canvas.fit_width(pixels::MAX_FRAME_WIDTH);
         Ok(Frame {
             jpeg: canvas.jpeg(pixels::JPEG_QUALITY)?,

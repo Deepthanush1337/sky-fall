@@ -208,6 +208,10 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    // A released ephemeral port can be reissued to a sibling test before the
+    // child binds it. Serialize port-using fixtures within this process.
+    static PORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn free_addr() -> SocketAddr {
         TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap()
     }
@@ -252,6 +256,7 @@ mod tests {
 
     #[test]
     fn nothing_starts_outside_an_install_or_when_a_brain_listens() {
+        let _ports = PORTS.lock().unwrap_or_else(|e| e.into_inner());
         let exe = Path::new("skyfall-windows.exe");
         let addr = free_addr();
         assert!(
@@ -267,6 +272,7 @@ mod tests {
 
     #[test]
     fn a_missing_brain_program_says_so() {
+        let _ports = PORTS.lock().unwrap_or_else(|e| e.into_inner());
         let err = StartedBrain::start(Command::new("skyfall-no-such-python"), free_addr(), START_WAIT)
             .err()
             .unwrap();
@@ -286,6 +292,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_brain_that_exits_at_once_reports_its_own_output() {
+        let _ports = PORTS.lock().unwrap_or_else(|e| e.into_inner());
         let cmd = sh("echo 'brain python: test'; echo 'ModuleNotFoundError: No module named skyfall' >&2; exit 3");
         let addr = free_addr();
         let err = StartedBrain::start(cmd, addr, START_WAIT).err().unwrap();
@@ -303,6 +310,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_silent_brain_that_never_listens_is_stopped() {
+        let _ports = PORTS.lock().unwrap_or_else(|e| e.into_inner());
         let start = Instant::now();
         let err = StartedBrain::start(sh("exec sleep 30"), free_addr(), Duration::from_millis(500))
             .err()
@@ -315,6 +323,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_listening_brain_is_used_and_stopped_on_drop() {
+        let _ports = PORTS.lock().unwrap_or_else(|e| e.into_inner());
         // A stand-in brain that prints a note and then listens until killed.
         let addr = free_addr();
         let script = format!(
@@ -333,6 +342,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_brain_that_dies_during_the_run_says_why() {
+        let _ports = PORTS.lock().unwrap_or_else(|e| e.into_inner());
         let addr = free_addr();
         let script = format!(
             "exec python3 -c 'import socket, sys, time; s = socket.socket(); \
