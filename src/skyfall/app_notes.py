@@ -130,7 +130,7 @@ class AppNotes:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             raise AppNotesError(f"cannot read {self.path}: {exc}") from exc
         apps = raw.get("apps") if isinstance(raw, dict) else None
         if not isinstance(apps, dict):

@@ -33,6 +33,13 @@ CREATE TABLE IF NOT EXISTS history (
 """
 
 
+def check_schema(db: sqlite3.Connection) -> None:
+    """Check the columns needed for a run without loading user content."""
+    db.execute("SELECT id, title, status, created, updated FROM tasks LIMIT 0")
+    db.execute("SELECT id, task_id, text, created FROM notes LIMIT 0")
+    db.execute("SELECT id, task_id, session, kind, text, created FROM history LIMIT 0")
+
+
 @dataclass
 class Task:
     id: int
@@ -54,7 +61,11 @@ class TaskStore:
             Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path))
         try:
-            self.db.executescript(SCHEMA)
+            # Roll back any newly created tables if an existing one is incompatible.
+            self.db.executescript("BEGIN;\n" + SCHEMA)
+            if not in_memory:
+                check_schema(self.db)
+            self.db.commit()
             if in_memory:
                 # Sessions publish notes for every task. The rowid already orders each task's notes by id.
                 self.db.execute("CREATE INDEX notes_by_task ON notes(task_id)")

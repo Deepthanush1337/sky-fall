@@ -825,9 +825,10 @@ def cmd_doctor(args) -> int:
     local = asyncio.run(_local_servers(cfg))
     for vendor, status in local:
         print_report(status, first=f"  {vendor:<18} ", rest=" " * 20)
-    from .datadir import report as data_folder_report
+    from .datadir import check as check_data_folder
 
-    for line in data_folder_report(cfg.data_dir):
+    data_lines, data_fixes = check_data_folder(cfg.data_dir)
+    for line in data_lines:
         if line.startswith("\n"):
             print()
         if line.startswith("  "):
@@ -871,7 +872,7 @@ def cmd_doctor(args) -> int:
     up = _local_up(local)
     if "signed in with ChatGPT" in plan_line:
         up.add("chatgpt")  # the user's ChatGPT plan is a usable model with no key
-    fixes = app_fixes + doctor_fixes(perms, keys, up, cfg, _host_app(), selection, app_installed=has_app)
+    fixes = data_fixes + app_fixes + doctor_fixes(perms, keys, up, cfg, _host_app(), selection, app_installed=has_app)
     if has_app:
         # Not fixes: turning these on helps only `skyfall run` in this terminal, never Skyfall.app.
         for fix in terminal_permission_fixes(perms, _host_app()):

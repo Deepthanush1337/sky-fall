@@ -94,3 +94,59 @@ def test_reporting_writes_nothing(tmp_path):
     after = {p.name: p.stat().st_mtime_ns for p in tmp_path.iterdir()}
     assert before == after
     assert stat.S_IMODE(tmp_path.stat().st_mode) == mode
+
+
+@pytest.mark.parametrize("content", [b"\xff", b"", b"[" * 2000, b'{"version":2,"apps":{}}'])
+def test_bad_notes_are_actionable_and_never_overwritten(tmp_path, content):
+    notes = tmp_path / "app-notes.json"
+    notes.write_bytes(content)
+    lines, fixes = datadir.check(tmp_path)
+    assert "cannot be read" in joined(lines)
+    assert "app-notes.json" in joined(fixes)
+    assert notes.read_bytes() == content
+
+
+def test_sqlite_diagnostic_escapes_special_path_characters(tmp_path):
+    from skyfall.tasks import TaskStore
+
+    folder = tmp_path / "user #1 %20"
+    TaskStore(folder / "tasks.sqlite").close()
+    lines, fixes = datadir.check(folder)
+    assert "tasks, notes and history" in joined(lines)
+    assert not fixes
+
+
+def test_data_folder_is_a_file(tmp_path):
+    path = tmp_path / "file"
+    path.touch()
+    lines, fixes = datadir.check(path)
+    assert "expected a directory" in joined(lines)
+    assert "SKYFALL_DATA_DIR" in joined(fixes)
+
+
+def test_invalid_schema_is_reported_without_creating_tables(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    db = tmp_path / "tasks.sqlite"
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("CREATE TABLE tasks (id INTEGER)")
+    before = db.read_bytes()
+    _, fixes = datadir.check(tmp_path)
+    assert "tasks.sqlite" in joined(fixes)
+    assert db.read_bytes() == before
+
+
+def test_incompatible_history_does_not_leave_partly_created_tables(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from skyfall.tasks import TaskStore
+
+    db = tmp_path / "tasks.sqlite"
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("CREATE TABLE tasks (id INTEGER)")
+    with pytest.raises(sqlite3.Error):
+        TaskStore(db)
+    with closing(sqlite3.connect(db)) as connection:
+        assert connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == [("tasks",)]

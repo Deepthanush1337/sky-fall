@@ -20,7 +20,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from .app_notes import FILE_NAME as NOTES_FILE
+from .app_notes import FILE_NAME as NOTES_FILE, AppNotes, AppNotesError
+from .tasks import check_schema
 
 TASKS_FILE = "tasks.sqlite"
 CATALOG_DIR = "catalog"
@@ -67,8 +68,12 @@ def _privacy(folder: Path) -> tuple[str, str]:
     """("private" | "shared" | "missing", one line of why)."""
     try:
         info = folder.stat()
-    except OSError:
+    except FileNotFoundError:
         return "missing", "not created yet"
+    except OSError as exc:
+        return "unavailable", exc.strerror or type(exc).__name__
+    if not stat.S_ISDIR(info.st_mode):
+        return "unavailable", "expected a directory"
     if sys.platform == "win32":
         return "private", "your user profile's access rules apply"
     if info.st_uid != os.getuid():
@@ -96,20 +101,12 @@ def _writable(folder: Path) -> str:
 
 
 def _notes_problem(path: Path) -> str:
+    if not path.is_file():
+        return "expected a regular notes file"
     try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return ""
-    except OSError as exc:
-        return f"cannot be read ({exc.strerror or type(exc).__name__})"
-    if not text.strip():
-        return ""
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return "is not valid JSON (fix or delete it, or run: skyfall notes clear)"
-    if not isinstance(data, dict) or not isinstance(data.get("apps"), dict):
-        return "has no apps table (fix or delete it, or run: skyfall notes clear)"
+        AppNotes(path).all()
+    except AppNotesError:
+        return "cannot be read by Skyfall (back up the file before repairing it or running skyfall notes clear)"
     return ""
 
 
@@ -117,11 +114,11 @@ def _tasks_problem(path: Path) -> str:
     if not path.exists():
         return ""
     try:
-        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        db = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True, timeout=0.5)
     except sqlite3.Error as exc:
         return f"cannot be opened ({exc})"
     try:
-        db.execute("SELECT count(*) FROM tasks").fetchone()
+        check_schema(db)
     except sqlite3.Error as exc:
         return f"cannot be read ({exc})"
     finally:
@@ -135,7 +132,7 @@ def _catalog_problem(folder: Path) -> str:
     for path in sorted(folder.glob("*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return f"{path.name} cannot be read (it is fetched again on the next lookup)"
         if not isinstance(data, dict) or not isinstance(data.get("models"), list):
             return f"{path.name} has no model list (it is fetched again on the next lookup)"
@@ -166,18 +163,39 @@ def stores(data_dir: str | Path) -> list[Store]:
     return out
 
 
-def report(data_dir: str | Path) -> list[str]:
-    """The lines `skyfall doctor` prints for the data folder."""
+def check(data_dir: str | Path) -> tuple[list[str], list[str]]:
+    """Report and actionable problems from the same read-only inspection."""
     folder = Path(data_dir).expanduser()
     privacy, why = _privacy(folder)
-    access = privacy if privacy == "missing" else f"{privacy}, {_writable(folder)}"
+    if privacy == "unavailable":
+        return [f"\nData folder: {folder} ({why})"], ["Choose an accessible directory for SKYFALL_DATA_DIR."]
+    writable = None if privacy == "missing" else _writable(folder)
+    access = privacy if writable is None else f"{privacy}, {writable}"
     lines = [f"\nData folder: {folder} ({access}; {why})"]
-    items = stores(folder)
+    fixes = []
+    if privacy == "shared":
+        fixes.append(
+            "Check ownership and permissions on the Skyfall data folder. It should be private to your account."
+        )
+    if writable is not None and writable != "writable":
+        fixes.append("Choose a writable SKYFALL_DATA_DIR or restore write access to the data folder.")
+    try:
+        items = stores(folder)
+    except OSError as exc:
+        lines.append(f"  Cannot inspect stored data ({exc.strerror or type(exc).__name__})")
+        fixes.append("Check read access to the files in the Skyfall data folder.")
+        return lines, fixes
     if not items:
         lines.append("  nothing stored yet")
-        return lines
+        return lines, fixes
     width = max(len(store.name) for store in items)
     for store in items:
         detail = store.holds if not store.problem else store.problem
+        if store.problem:
+            fixes.append(f"Check {store.name} in the data folder. {store.problem}.")
         lines.append(f"  {store.name:<{width}}  {_human(store.size):>8}  {detail}")
-    return lines
+    return lines, fixes
+
+
+def report(data_dir: str | Path) -> list[str]:
+    return check(data_dir)[0]

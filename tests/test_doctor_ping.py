@@ -109,3 +109,13 @@ def test_strict_status_and_linux_setup(doctor, monkeypatch, capsys):
     assert cli.main(["doctor", "--strict"]) == 1
     assert "fix voice" in capsys.readouterr().out
     assert cli.main(["doctor"]) == 0
+
+
+def test_strict_doctor_fails_for_broken_history(doctor, monkeypatch, tmp_path, capsys):
+    cfg = cli._config_from_args(None)
+    cfg.data_dir = str(tmp_path)
+    (tmp_path / "tasks.sqlite").write_bytes(b"not sqlite" * 50)
+    monkeypatch.setattr(cli, "agent_accounts_check", lambda: [])
+    assert cli.main(["doctor", "--strict"]) == 1
+    output = capsys.readouterr().out
+    assert "All good" not in output and "Check tasks.sqlite" in output

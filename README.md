@@ -184,7 +184,7 @@ Activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell or `s
 
 | Command | What to expect |
 |---|---|
-| `skyfall doctor --strict` | Exit code 1 when the report lists fixes, including voice setup. Plain `doctor` keeps its informational exit status. |
+| `skyfall doctor --strict` | Exit code 1 when the report lists fixes, including voice setup, data directory permissions and damaged local stores. Plain `doctor` keeps its informational exit status. |
 | `skyfall doctor --ping-spec gemini:YOUR_MODEL_ID` | Send a short text request to one model. Repeat `--ping-spec` for more models. |
 | `skyfall doctor --ping` | Try the default text probes for providers with keys. Provider charges may apply to either kind of ping. |
 | `skyfall replay runs/ --summary` | Print timing statistics for the most recently modified log. A partial final record produces a warning and exit code 1. |
