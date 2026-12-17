@@ -496,7 +496,7 @@ class Workspace(Floating):
         self.target.currentIndexChanged.connect(self.mode_changed)
         self.decider = QComboBox()
         self.decider.setAccessibleName("Decision model")
-        self.decider.addItems(["local", "structured", "openai", "jev", "nemotron"])
+        self.decider.addItems(["local", "structured", "openai", "gemini-decision", "jev", "nemotron"])
         self.endpoint = QLineEdit()
         self.endpoint.setPlaceholderText("OpenAI compatible endpoint URL")
         self.endpoint.setAccessibleName("Custom endpoint")
@@ -518,15 +518,17 @@ class Workspace(Floating):
         self.local_ocr_box.setToolTip("Click or mark quoted screen labels locally without calling a cloud model")
         self.landmarks_box = QCheckBox("Visual landmarks")
         self.landmarks_box.setToolTip("Number candidate screen controls before planner turns")
+        self.review_box = QCheckBox("Review clicks")
+        self.review_box.setToolTip("Send the unmarked frame to the same planner again. Disagreement stops the task.")
         self.goal_check_box = QCheckBox("Save check")
-        self.goal_check_box.setToolTip("Hold done when an unsaved indicator is still visible")
+        self.goal_check_box.setToolTip("Check accessibility text and, if enabled, local OCR for unsaved changes")
         row(pane, label("Model", "heading"), None, self.provider)
         pane.addWidget(self.model)
         pane.addWidget(self.endpoint)
         row(pane, label("Share"), self.target, button("Refresh", self.refresh_apps, style="link"), None, self.display)
         row(pane, label("Area"), None, self.area_button, self.clear_area_button)
         row(pane, label("Safety model"), None, self.decider)
-        row(pane, self.local_ocr_box, self.landmarks_box, self.goal_check_box)
+        row(pane, self.local_ocr_box, self.landmarks_box, self.goal_check_box, self.review_box)
         row(
             pane,
             self.secret,
@@ -556,6 +558,7 @@ class Workspace(Floating):
             self.local_ocr_box.setChecked(cfg.local_ocr)
             self.landmarks_box.setChecked(cfg.use_landmarks)
             self.goal_check_box.setChecked(cfg.goal_check)
+            self.review_box.setChecked(cfg.review_clicks)
             configured = cfg.provider
             # If the default provider has no key, offer an already configured
             # vision model. Sharing still requires explicit endpoint consent.
@@ -644,6 +647,7 @@ class Workspace(Floating):
             cfg.local_ocr = self.local_ocr_box.isChecked()
             cfg.use_landmarks = self.landmarks_box.isChecked()
             cfg.goal_check = self.goal_check_box.isChecked()
+            cfg.review_clicks = self.review_box.isChecked()
         return cfg
 
     def store_key(self, *, clear=False):
@@ -737,6 +741,7 @@ class Workspace(Floating):
             self.local_ocr_box.setVisible(not self._demo)
             self.landmarks_box.setVisible(not self._demo)
             self.goal_check_box.setVisible(not self._demo)
+            self.review_box.setVisible(not self._demo)
         self.scope.setText(tip)
         self.go.setToolTip(action + " (Enter)")
         self.go.setAccessibleName(action)
@@ -842,7 +847,7 @@ class Workspace(Floating):
             return
         term = ""
         if any("word" in step for step in entry["plan"]["steps"]):
-            term, ok = QInputDialog.getText(self, "Routine variable", "One public search word")
+            term, ok = QInputDialog.getText(self, "Routine variable", "Public search phrase (up to 96 characters)")
             if not ok:
                 return
         try:
@@ -910,7 +915,7 @@ class Workspace(Floating):
         pane.addWidget(label("Voice controls", "title"))
         pane.addWidget(
             label(
-                "Use the mic for an editable draft. Voice Drive acts after each pause and listens again when the task finishes. Both transcribe audio locally."
+                "Use the mic for an editable draft. Voice Drive acts after each pause and listens for stop during each task. Both transcribe audio locally."
             )
         )
         pane.addSpacing(4)
@@ -948,7 +953,7 @@ class Workspace(Floating):
         pane.addWidget(label("Privacy firewall", "title"))
         pane.addWidget(
             label(
-                "Rules apply locally in the capture client before JPEG encoding. Sharing stops if an excluded app is visible."
+                "Skyfall masks UI Automation password fields before JPEG encoding. Sharing stops if an excluded app is visible."
             )
         )
         pane.addWidget(label("Never-share apps (exe names, comma-separated)", "heading"))
@@ -1113,6 +1118,8 @@ class Workspace(Floating):
             decider = self.decider.currentText() if not self._demo else "local"
             if decider == "structured":
                 decider += ":" + self.spec()
+            if decider == "gemini-decision" and not cli._vendor_has_key(self.current_config(), decider):
+                raise ValueError("Save a Gemini key in Controls or choose the local safety model.")
             if decider == "openai":
                 decider = cli.DEFAULT_PING_MODELS["openai"]
             privacy = self.privacy_policy() if not self._demo else {}
@@ -1134,6 +1141,7 @@ class Workspace(Floating):
                 area=area,
             )
             session.recipe, session.controls = recipe, controls
+            session.voice_stop = handsfree
             session.voice_model = self.speech.currentData()
             self.overlay.clear()
             if not session.demo:
@@ -1167,9 +1175,11 @@ class Workspace(Floating):
                     detail = (
                         f"Requests and full screen images can go to {session.destination} ({session.cfg.provider}). "
                         "Speech is transcribed locally. Nearby voices can trigger actions. "
-                        "Skyfall listens between tasks for up to 10 minutes, ending after 60 seconds of silence. "
+                        "During actions the microphone listens locally for stop. Other speech is discarded. Sessions last up to 10 minutes with a 60-second idle limit. "
                         "Press Esc twice or click Stop at any time. Protected steps stop the session."
                     )
+                if session.cfg.review_clicks:
+                    detail += " Click review sends the unmarked frame and task to this planner a second time."
                 box.setInformativeText(detail + f" Decision model · {decider}. Skyfall minimizes during capture.")
                 box.setStandardButtons(QMessageBox.StandardButton.Cancel)
                 allow = box.addButton(
@@ -1302,6 +1312,7 @@ class Workspace(Floating):
             self.local_ocr_box,
             self.landmarks_box,
             self.goal_check_box,
+            self.review_box,
             self.custom,
             self.install,
             self.editor,
@@ -1370,6 +1381,7 @@ class Workspace(Floating):
             self.local_ocr_box,
             self.landmarks_box,
             self.goal_check_box,
+            self.review_box,
             self.custom,
             self.editor,
             self.mic,

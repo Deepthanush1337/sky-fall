@@ -6,12 +6,13 @@ Run this checklist on real hardware before cutting a release build. Automated un
 
 1. **Automated Hardware Fixture (`scripts/windows_fixture.py`):**
    - Run `.venv\Scripts\python.exe scripts/windows_fixture.py` (with `.tools\skyfall-fixture.exe` and `.tools\skyfall-surface.exe`).
-   - Confirm:
+   - Leave the pointer still and keep the fixture visible. The display check inspects fixture pixels locally without writing screenshots.
      - Single-app WGC frame matches fixture bounds (`App-only WGC`).
      - `IsPassword` control area is solid black and omitted from the UIA tree.
-     - Background mode enters `"Hello"` and presses the fixture button while leaving the mouse cursor unchanged.
+     - With optional text scanning disabled, full-screen capture shows a black password box and a visible non-password field.
+     - Background mode enters `"hello from skyfall"` and presses the fixture button while leaving the mouse cursor unchanged.
      - Privacy Firewall masks pinned region pixels (`SKYFALL_REDACT_RECTS`) and halts capture when an excluded process is visible (`SKYFALL_NEVER_SHARE`).
-     - Teach-by-demonstration routine replays in `dry-run` (`previewed`) and `background` via Hub with zero model calls.
+     - Teach-by-demonstration routine replays in `dry-run` (`previewed`) and `background` via Hub with zero model calls. The fixture must receive `Sunset Ridge 2026` exactly.
 2. **Qt Floating Bar & Layered Window Safety (`skyfall desktop`):**
    - Open `skyfall desktop` at 100%, 125%, and 150% Windows display scaling.
    - Drag the bar left/center/right, toggle all 4 tabs (`Controls`, `History`, `Voice setup`, `Privacy`), type multi-line prompts, open dropdowns, and resize. Confirm zero `UpdateLayeredWindowIndirect` console errors.

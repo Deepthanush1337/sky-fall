@@ -107,8 +107,12 @@ def command(text):
     return words
 
 
+def stop_command(text):
+    return is_stop(text) or text.casefold().strip(" .!?") in {"stop listening", "end voice drive", "stop voice drive"}
+
+
 async def drive(session: Session, phase, *, sources=None, transcriber=None, monitor_factory=None):
-    """Run sequentially, discarding any audio during actions. Stop ends the entire grant."""
+    """Run one task at a time. Only stop can interrupt an active task by voice."""
     if not session.live or session.demo or session.screen is None:
         raise ValueError("Voice Drive requires an approved model and display.")
     stop = session.stop
@@ -133,18 +137,17 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
                     break
                 if not text:
                     continue
-                if is_stop(text) or text.casefold().strip(" .!?") in {
-                    "stop listening",
-                    "end voice drive",
-                    "stop voice drive",
-                }:
+                if stop_command(text):
                     stop.trigger("Voice Drive ended by voice.")
                     break
                 session.task = text
                 session.result = None
                 session("voice request: " + text)
                 phase("Working")
-                code = await session.run()
+                if session.voice_stop:
+                    code = await run_with_stop(session, speech, sources or mic_chunks)
+                else:
+                    code = await session.run()
                 if (
                     stop.stopped
                     or code
@@ -163,3 +166,33 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
     finally:
         monitor.stop()
         session.voice_monitor = None
+
+
+async def run_with_stop(session, speech, sources):
+    """Listen locally during execution. No utterance here can start another task."""
+    stop = session.stop
+
+    async def watch():
+        vad = EnergyVAD(rate=RATE, hangover_ms=300, max_utterance_s=MAX_PHRASE)
+        try:
+            async with aclosing(sources(RATE)) as chunks:
+                while not stop.stopped:
+                    async with asyncio.timeout(3):
+                        pcm, rate = await anext(chunks)
+                    if rate != RATE:
+                        raise RuntimeError("Unexpected microphone sample rate.")
+                    for event in vad.feed(pcm, emit_speech=False):
+                        if event.kind == "end":
+                            text = command(await transcribe(speech, event.pcm, RATE))
+                            if stop_command(text):
+                                stop.trigger("Voice Drive ended by voice.")
+                                return
+        except Exception:
+            stop.trigger("Voice stop unavailable. Check your microphone.")
+
+    listener = asyncio.create_task(watch())
+    try:
+        return await session.run()
+    finally:
+        listener.cancel()
+        await asyncio.gather(listener, return_exceptions=True)

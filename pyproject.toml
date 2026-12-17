@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "skyfall"
-version = "0.2.0"
+version = "0.3.0"
 description = "Open-source, model-agnostic voice-and-screen computer-use agent for Windows and macOS, with a Linux client preview"
 readme = "README.md"
 license = "MIT"
@@ -115,7 +115,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 # tested_models.json: the providers catalog. update_keys.json: public keys that
 # sign the update manifest (design: src/skyfall/update.py).
-skyfall = ["tested_models.json", "update_keys.json", "desktop/*.svg", "desktop/*.qss"]
+skyfall = ["model_picks.json", "tested_models.json", "update_keys.json", "desktop/*.svg", "desktop/*.qss"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

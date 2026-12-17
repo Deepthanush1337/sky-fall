@@ -77,8 +77,13 @@ def test_teach_search_rebinds_without_saving_what_was_typed():
     plan = teach.materialize(entry, "pear")["plan"]
     assert plan["steps"][0]["word"] == 2
     assert plan["request"] == "Search pear"
-    with pytest.raises(ValueError):
-        teach.materialize(entry, "two words")
+    for term in ("Sunset Ridge", "2026", "alex@example.com"):
+        plan = teach.materialize(entry, term)["plan"]
+        step = teach.Step.read(plan["steps"][0], plan["request"])
+        assert step.resolve(table(field), plan["request"]).args["text"] == term
+    for term in ("123456", "sk-example", "two\nwords", "password"):
+        with pytest.raises(ValueError):
+            teach.materialize(entry, term)
     with pytest.raises(ValueError):
         r.click(table(dict(field, placeholder="Account PIN")), 10, 14)
     with pytest.raises(ValueError):
@@ -159,3 +164,28 @@ def test_windows_editor_routine_refuses_escalation_without_key(tmp_path, monkeyp
             assert "configure a vision model" in client.data("error")[-1]["message"]
 
     asyncio.run(run())
+
+
+def test_window_transition_requires_confirmation_before_more_input(monkeypatch):
+    s = SimpleNamespace(live=True, recipe=None, target=None, prompt=None)
+    client = wire.DesktopClient(s, None)
+    client.real = True
+    client.frames[1] = SimpleNamespace(meta={"foreground": 1})
+    calls = []
+
+    async def sample(item, previous=None):
+        return verify.Checkpoint(2 if previous else 1, 1, (), (), None, b"a", ())
+
+    async def post(item):
+        calls.append(item)
+
+    monkeypatch.setattr(client, "post", post)
+    monkeypatch.setattr(client, "sample", sample)
+    monkeypatch.setattr(wire.native, "foreground", lambda: (1, None))
+    item = dict(line="click 20 20", frame_seq=1)
+    with pytest.raises(verify.Transition):
+        asyncio.run(client.apply(item))
+    for line in ("click 20 20", "scroll down 2"):
+        with pytest.raises(RuntimeError, match="unverified"):
+            asyncio.run(client.apply(dict(line=line, frame_seq=1)))
+    assert calls == [item]

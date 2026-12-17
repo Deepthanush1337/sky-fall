@@ -214,6 +214,10 @@ def test_workspace_navigation_and_run(monkeypatch):
         assert bounds.contains(widget.geometry().adjusted(16, 12, -16, -18))
     widget.chip.click()
     assert widget.panel.isVisible()
+    assert widget.decider.findText("gemini-decision") >= 0
+    widget.review_box.setChecked(True)
+    assert widget.current_config().review_clicks
+    widget.review_box.setChecked(False)
     widget.provider.setCurrentIndex(0)
     widget.fold()
     assert widget.spec() == DEMO

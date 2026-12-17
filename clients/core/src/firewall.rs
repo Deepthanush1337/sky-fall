@@ -116,14 +116,22 @@ pub fn protected(node: &AxNode) -> bool {
 }
 
 pub fn masks(nodes: &[AxNode], out: &mut Vec<Rect>) -> Result<(), String> {
+    collect_masks(nodes, out, true)
+}
+
+pub fn password_masks(nodes: &[AxNode], out: &mut Vec<Rect>) -> Result<(), String> {
+    collect_masks(nodes, out, false)
+}
+
+fn collect_masks(nodes: &[AxNode], out: &mut Vec<Rect>, scan: bool) -> Result<(), String> {
     for node in nodes {
-        if protected(node) {
+        if node.secure || (scan && protected(node)) {
             if node.rect[2] <= 0 || node.rect[3] <= 0 {
                 return Err("protected field without bounds".into());
             }
             out.push(node.rect);
         } else {
-            masks(&node.children, out)?;
+            collect_masks(&node.children, out, scan)?;
         }
     }
     Ok(())
@@ -146,6 +154,25 @@ pub fn hide(nodes: &mut [AxNode], pins: &[Rect]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn password_masking_does_not_require_text_scanning() {
+        let mut field = AxNode {
+            secure: true,
+            rect: [10, 20, 30, 40],
+            ..Default::default()
+        };
+        let root = AxNode {
+            title: Some("sk-example".into()),
+            children: vec![field.clone()],
+            ..Default::default()
+        };
+        let mut out = vec![];
+        password_masks(&[root], &mut out).unwrap();
+        assert_eq!(out, vec![field.rect]);
+        field.rect[2] = 0;
+        assert!(password_masks(&[field], &mut out).is_err());
+    }
+
     #[test]
     fn local_masks() {
         for text in [

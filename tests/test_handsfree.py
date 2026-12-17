@@ -234,3 +234,25 @@ def test_no_generic_input_commands_in_navigation():
         "scroll down and send a message",
     ):
         assert hf.Navigation.match(text) is None
+
+
+def test_voice_stop_while_working(monkeypatch):
+    session = approved()
+    session.voice_stop = True
+    seen = []
+
+    async def running():
+        seen.append(session.task)
+        async with asyncio.timeout(2):
+            while not session.stop.stopped:
+                await asyncio.sleep(0.01)
+        return 1
+
+    class Interrupt(Speech):
+        async def transcribe(self, data, rate):
+            return next(self.requests)
+
+    monkeypatch.setattr(session, "run", running)
+    run(session, Interrupt("Open the calendar", "Stop."), [])
+    assert seen == ["Open the calendar"]
+    assert session.stop.reason == "Voice Drive ended by voice."

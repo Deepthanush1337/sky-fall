@@ -7,6 +7,7 @@ import re
 import unicodedata
 
 _ASKS_SAVE = re.compile(
+    r"保存|导出|儲存|匯出|"
     r"\b(?:click|press|select|tap)\s+(?:the\s+)?[\"'“]?(?:save|export)\b"
     r"|\b(?:and|then|please)\s+(?:save|export)\b"
     r"|(?:^|[.!?]\s+)(?:save|export)\b"
@@ -14,11 +15,16 @@ _ASKS_SAVE = re.compile(
     re.I,
 )
 _LEAVES_UNSAVED = re.compile(
+    r"(?:不要|无需|不用|别|不必)(?:保存|导出|儲存|匯出)|"
     r"\b(?:unsaved|without saving|do not save|don['’]t save|skip (?:the )?sav(?:e|ing))\b",
     re.I,
 )
-_SAVED_STATUS = re.compile(r"\bsaved\b|\breceipt\s+(?:#|[A-Z]+-)?\d+\b|\bsave(?:d)? successfully\b", re.I)
+_SAVED_STATUS = re.compile(
+    r"已保存|已儲存|保存成功|导出成功|匯出成功|\bsaved\b|\breceipt\s+(?:#|[A-Z]+-)?\d+\b|\bsave(?:d)? successfully\b",
+    re.I,
+)
 _UNSAVED_STATUS = re.compile(
+    r"未保存|未儲存|保存失败|儲存失敗|导出失败|匯出失敗|"
     r"\b(?:not|never)\s+saved\b|\bunsaved(?:\s+changes)?\b|\bsave failed\b|[—-]\s*modified\b|^\*\s*\S",
     re.I,
 )

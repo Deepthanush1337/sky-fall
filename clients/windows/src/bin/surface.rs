@@ -70,7 +70,7 @@ fn run() -> Result<(), String> {
         None
     };
     cfg.mode = match mode.as_str() {
-        "preview" => Mode::DryRun,
+        "preview" | "protected-screen" => Mode::DryRun,
         "background" if target.is_some() => Mode::Background,
         _ => return Err("unsupported mode or missing app".into()),
     };

@@ -66,9 +66,11 @@ class Recorder:
 def materialize(entry, term):
     plan = Routine.read(entry["plan"])
     request = "Search " + term if any(s.word for s in plan.steps) else entry["name"]
-    if len(request.split()) != 2 and any(s.word for s in plan.steps):
-        raise ValueError("Enter one plain search word.")
-    return dict(name=entry["name"], plan=Routine.read({**plan.payload(), "request": request}).payload())
+    payload = plan.payload()
+    for step in payload["steps"]:
+        if step["action"] == "type":
+            step["phrase"] = True
+    return dict(name=entry["name"], plan=Routine.read({**payload, "request": request}).payload())
 
 
 async def record(screen, app, name, cancel, finish):

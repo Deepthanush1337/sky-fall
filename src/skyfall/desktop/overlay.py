@@ -353,7 +353,8 @@ class Overlay(QWidget):
             return
         self.setGeometry(output.geometry())
         verb, resolved = _resolve_element(command.verb, command.args, frame)
-        args = project(resolved, frame, (screen.x, screen.y), output.devicePixelRatio())
+        origin = (output.geometry().x(), output.geometry().y()) if screen is None else (screen.x, screen.y)
+        args = project(resolved, frame, origin, output.devicePixelRatio())
         if verb == "erase":
             if mark_id := args.get("id"):
                 self.marks = [(v, a) for v, a in self.marks if a.get("id") != mark_id]

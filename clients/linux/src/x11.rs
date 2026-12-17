@@ -578,7 +578,7 @@ impl Capture for X11Capture {
             let bound = windows::owned(&visible, &self.probe);
             (visible.len() == bound.len()).then(|| bound.into_iter().map(|o| o.owner).collect())
         })?;
-        let canvas = canvas.fit_width(pixels::MAX_FRAME_WIDTH);
+        let canvas = canvas.fit_width(pixels::frame_width());
         Ok(Frame {
             jpeg: canvas.jpeg(pixels::JPEG_QUALITY)?,
             width: canvas.width,

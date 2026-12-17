@@ -43,8 +43,14 @@ py -3.12 -m venv .venv
 
 After setup, double-click **`Skyfall.cmd`** to launch the floating bar (or install `.[desktop]` for text-only mode).
 
+The Windows desktop requires a matching build of `skyfall-surface.exe` to share a real display. Older helpers cannot provide full-screen password masking. The offline demo works without this helper.
+
 - **Floating bar & shortcuts:** Toggle visibility from anywhere with **Ctrl+Space** (fallback **Ctrl+Alt+Space**), or click the tray icon. Click the blue orb or mode chip to open **Controls**, **History**, **Voice setup**, and **Privacy**.
 - **Dictation & Voice Drive:** Press **Ctrl+D** or **Ctrl+M** to dictate a local draft (**Esc** discards; dictation never types into another app). Click **Voice Drive** or press **Ctrl+Shift+D** for hands-free spoken tasks with **Listening** / **Stop** controls; Voice Drive ends on `"stop"`, clicking **Stop**, **Ctrl+Space**, **Esc twice**, 1 minute of silence, or 10 minutes total.
+  During a running task, Voice Drive listens locally for a stop command. It discards other speech. Recognition takes time, so use **Esc twice** for an immediate stop.
+- **Review clicks** in Controls requests a second location from the same vision provider. The request includes the task and masked image without numbered badges or proposed coordinates. Disagreement, invalid output or timeout stops execution. This option adds latency and may cost another model call. It applies to planner pixel clicks, including double clicks. Local label commands and UI Automation actions use their own checks.
+- **Save check** is enabled by default. English and Chinese unsaved indicators from accessibility text or optional local OCR block completion. Absence of an indicator does not prove a file was written.
+- **Record routine** can bind a short public search phrase such as `Sunset Ridge` or `2026`. The recording keeps a placeholder. Credential-like text and six or more digits are rejected. Search phrases can reach the configured model if a routine needs planner help.
 - **Demo & providers:** Pick **Try demo** for an offline sample screen (no mic, no desktop capture). Switch to **Use my own task** under **Controls** to select a provider (`openai:`, `anthropic:`, `gemini:`, `openrouter:`, `deepseek:`, `ollama:`, `lmstudio:`, `vllm:`, `openai-compatible:`), decider, and display or app target. API keys saved in Controls stay in **Windows Credential Manager**.
 - **All four modes:**
   - **Preview:** Plans actions on your selected display or app without posting input.
@@ -205,6 +211,8 @@ skyfall notes remove Mail               # or: skyfall notes clear
 
 ## Live mode (preview)
 
+The app server supports `skyfall serve --local-ocr --landmarks --goal-check --review-clicks`. Each flag also has a `--no-` form. With `skyfall run`, local OCR checks save status. Quoted-label commands are handled by app sessions. OCR, numbered landmarks and click review are opt-in.
+
 Live mode connects a realtime multimodal model (`gemini-live:<model>` default, `openai-realtime:<model>`, or offline `fake:fixture`; `qwen:<model>` is CLI-only/experimental) that hears audio continuously and watches changed frames (~1/s while speaking):
 
 - **Tools & guardrails:** `act` (bounded line count, cancelled on denial), `find` (AX/UIA tree first, then grounding), `check`, `say`, and `task`, with a bounded 2 s reply timeout on `Stop`.
@@ -241,6 +249,7 @@ Exposed tools: `skyfall_observe`, `skyfall_run_task`, `skyfall_task_status`, `sk
 | `anthropic:<model>` | Anthropic Messages API, streamed |
 | `gemini:<model>` | Google Gemini, streamed |
 | `gemini-live:<model>` | Gemini Live API (audio + frames) |
+| `gemini-duplex:gemini-live-duplex-1` | Full-duplex Live backend for clients supporting live audio. Windows Voice Drive uses local speech recognition. |
 | `gemini-computer-use:<model>` | Gemini Computer Use |
 | `openrouter:<model id>` | OpenRouter, e.g. `openrouter:anthropic/claude-haiku-5.5` |
 | `deepseek:<model>` | DeepSeek Chat Completions (`deepseek-v4-pro` is text-only) |
@@ -334,7 +343,7 @@ Everything stays on your machine when using a local vision server (`ollama:`, `l
 - **Safe defaults:** CLI starts in `--dry-run`; Windows workspace defaults to `Preview`; headless Rust clients enforce `dry-run` and refuse `drive`.
 - **Confirmation before irreversible actions:** Sending messages/emails, deleting files, payments, closing/system shortcuts, and entering credentials always prompt (`Cancel` / `Now` floating pill or terminal prompt) with target window focus checks.
 - **Immediate kill switch & takeover stop:** Pressing **Esc twice** within 1 second releases held keys/buttons and halts execution; physical mouse or keyboard input interrupts `Drive` / `Dry-run`.
-- **Passwords & secrets protected:** Password fields (`IsPassword` UIA / macOS `SecureFieldMask` / Linux AT-SPI) and Privacy Firewall secrets (`sk-`, `ghp_`, `AIza`, `bearer`, cards, pinned rects, never-share apps) are withheld before JPEG encoding.
+- **Masking limits.** Native clients rely on accessibility data supplied by apps. Custom-drawn fields, images and unsupported controls can hide sensitive text from detection. Use pinned masks or exclude sensitive apps. The standalone Python capture path does not provide the Windows native helper’s guarantees.
 - **Local-only telemetry & IPC:** Timing logs write locally to `runs/`; desktop history and routines encrypt via DPAPI (`~/.skyfall/workspace.sqlite`) on Windows; MCP HTTP binds only to `127.0.0.1` with a bearer token.
 
 Report security issues privately; see [SECURITY.md](SECURITY.md).

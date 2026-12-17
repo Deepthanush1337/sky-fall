@@ -104,7 +104,8 @@ class Surface:
             raise ValueError("Background needs a selected app.")
         args = [
             str(path),
-            "background" if background else "preview",
+            # Older helpers reject this mode instead of silently omitting full-screen masks.
+            "background" if background else ("preview" if target else "protected-screen"),
             *map(str, (screen.x, screen.y, screen.width_pt, screen.height_pt)),
         ]
         if target:

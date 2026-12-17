@@ -165,6 +165,8 @@ jobs:
           $version = $Matches[1]
           clients/windows/packaging/build-msi.ps1 -HostPython python -Version $version
           # Install it on this runner, check what a user sees, and remove it.
+          python scripts/ci/check_msi.py tables "clients/windows/packaging/out/Skyfall-$version-x64.msi"
+          if ($LASTEXITCODE -ne 0) { throw "the MSI is incomplete" }
           clients/windows/packaging/check-msi.ps1 -Msi "clients/windows/packaging/out/Skyfall-$version-x64.msi" -Version $version
           New-Item -ItemType Directory -Force -Path out | Out-Null
           Copy-Item "clients/windows/packaging/out/Skyfall-$version-x64.msi" out/Skyfall-windows-x64.msi

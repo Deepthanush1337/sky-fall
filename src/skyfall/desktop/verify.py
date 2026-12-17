@@ -8,7 +8,11 @@ from PIL import Image
 
 
 class Unchanged(RuntimeError):
-    pass
+    """A postcondition needs a fresh plan and confirmation."""
+
+
+class Transition(Unchanged):
+    """A click or shortcut moved to a new foreground window."""
 
 
 @dataclass(frozen=True)
@@ -23,6 +27,8 @@ class Checkpoint:
 
     def changed(self, new, verb):
         if new.window != self.window:
+            if new.window and verb in ("click", "double", "press"):
+                raise Transition("The foreground window changed. Review the next step.")
             raise RuntimeError("The foreground window changed. Stopped before the next command.")
         if verb == "type":
             if new.focus != self.focus or new.element != self.element:

@@ -10,7 +10,7 @@ the profile folder (`data_dir/catalog/<vendor>.json`) with its fetch date for
 date is shown.
 
 `tested_models.json` (committed next to this file) lists the models that
-passed the Skyfall benchmark (item 395); they are marked "tested with
+passed the Skyfall benchmark; they are marked "tested with
 Skyfall".
 """
 

@@ -23,6 +23,7 @@ HOST: str | None = None
 
 def as_brain_host(monkeypatch, platform: str) -> None:
     """Make the brain read key names and its own OS as on `platform`."""
+    import skyfall.act.events as events
     import skyfall.act.keys as keys
     import skyfall.brain.prompt as prompt
     import skyfall.platforms as platforms
@@ -30,7 +31,9 @@ def as_brain_host(monkeypatch, platform: str) -> None:
     name = SYS_PLATFORM[platform]
     monkeypatch.setattr(sys.modules[__name__], "HOST", platform)
     own = "windows" if name == "win32" else "macos"  # as platforms.local_platform decides
-    monkeypatch.setattr(keys, "sys", types.SimpleNamespace(platform=name))
+    fake_sys = types.SimpleNamespace(platform=name)
+    monkeypatch.setattr(keys, "sys", fake_sys)
+    monkeypatch.setattr(events, "sys", fake_sys)
     monkeypatch.setattr(platforms, "local_platform", lambda: own)
     monkeypatch.setattr(prompt, "local_platform", lambda: own)  # imported by name there
 

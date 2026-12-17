@@ -1035,8 +1035,9 @@ dependencies = [
 
 [[package]]
 name = "skyfall-client-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
+ "getrandom",
  "skyfall-protocol",
  "serde",
  "serde_json",
@@ -1045,7 +1046,7 @@ dependencies = [
 
 [[package]]
 name = "skyfall-gate"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fancy-regex",
  "skyfall-lines",
@@ -1057,7 +1058,7 @@ dependencies = [
 
 [[package]]
 name = "skyfall-lines"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "skyfall-pycompat",
  "serde_json",
@@ -1065,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "skyfall-linux"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "skyfall-client-core",
  "jpeg-encoder",
@@ -1078,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "skyfall-protocol"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1086,14 +1087,14 @@ dependencies = [
 
 [[package]]
 name = "skyfall-pycompat"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fancy-regex",
 ]
 
 [[package]]
 name = "skyfall-windows"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "skyfall-client-core",
  "windows",

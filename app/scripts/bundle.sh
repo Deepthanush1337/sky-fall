@@ -61,6 +61,7 @@ make_app() {
   rm -rf "$app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$BIN/$exe" "$app/Contents/MacOS/$name"
+  if [ "$name" = Skyfall ]; then cp ../src/skyfall/model_picks.json "$app/Contents/Resources/"; fi
   cp "$plist" "$app/Contents/Info.plist"
   if [ -n "$icon" ]; then
     cp "$icon" "$app/Contents/Resources/$(basename "$icon")"

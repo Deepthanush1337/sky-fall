@@ -112,6 +112,7 @@ class Session:
         self.draw = draw
         self.typed_line = typed_line or TypedLine()
         self.privacy = dict(privacy or {})
+        self.voice_stop = False
         self.voice_model = VOICE_MODEL
         vendor, model = split_spec(provider)
         self.demo = provider == DEMO

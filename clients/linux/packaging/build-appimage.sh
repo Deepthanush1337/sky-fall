@@ -63,6 +63,12 @@ install -m 0755 "$CARGO_TARGET_DIR/release/skyfall-linux" "$APPDIR/usr/bin/skyfa
 install -m 0755 "$ROOT/clients/linux/packaging/AppRun" "$APPDIR/AppRun"
 install -m 0644 "$ROOT/clients/linux/packaging/skyfall.desktop" "$APPDIR/skyfall.desktop"
 install -m 0644 "$ROOT/clients/linux/packaging/skyfall.svg" "$APPDIR/skyfall.svg"
+if [ -n "$FEATURES" ]; then
+  # AppRun checks for the host's libpipewire before it starts the client
+  # and prints the install command when it is missing.
+  mkdir -p "$APPDIR/usr/share/skyfall"
+  : >"$APPDIR/usr/share/skyfall/needs-libpipewire"
+fi
 
 echo "3/6 standalone CPython"
 tar -xzf "$(fetch "$PYTHON")" -C "$APPDIR"   # extracts python/

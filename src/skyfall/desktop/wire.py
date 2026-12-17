@@ -7,7 +7,6 @@ from contextlib import AsyncExitStack
 import hmac
 from io import BytesIO
 import json
-import os
 import secrets
 from types import SimpleNamespace
 import uuid
@@ -107,7 +106,7 @@ class DesktopClient:
         nonce = secrets.token_hex(24)
         await self.send(
             "session.create",
-            client="skyfall-windows/0.2",
+            client="skyfall-windows/0.3",
             platform="windows",
             modes=["dry-run", "background", "drive", "guide"],
             mode=s.mode,
@@ -140,17 +139,7 @@ class DesktopClient:
                 screen, s.target, s.mode == "background", privacy=getattr(s, "privacy", None)
             )
             stack.push_async_callback(self.surface.close)
-        if (
-            self.real
-            and not self.surface
-            and (
-                any(
-                    getattr(s, "privacy", {}).get(k)
-                    for k in ("SKYFALL_REDACT_RECTS", "SKYFALL_NEVER_SHARE", "SKYFALL_SCAN_TEXT")
-                )
-                or any(os.getenv(k) for k in ("SKYFALL_REDACT_RECTS", "SKYFALL_NEVER_SHARE", "SKYFALL_SCAN_TEXT"))
-            )
-        ):
+        if self.real and not self.surface:
             raise RuntimeError("Native privacy filters are unavailable. Sharing paused.")
         if s.target and not self.surface:
             raise RuntimeError("Single-app capture unavailable. Nothing shared.")
@@ -281,7 +270,10 @@ class DesktopClient:
 
     async def apply(self, item):
         verb = item["line"].split(maxsplit=1)[0]
-        if not (self.real and self.s.live and verb in ("click", "press", "type", "focus")):
+        checked = verb in ("click", "double", "press", "type", "focus")
+        if self.pending_check and not checked and verb in MUTATING:
+            raise RuntimeError("Stopped after an unverified action.")
+        if not (self.real and self.s.live and checked):
             return await self.post(item)
         if self.s.recipe and self.s.controls and self.step_index < len(self.s.controls) and item.get("element"):
             from ..commands import element_name
@@ -325,7 +317,15 @@ class DesktopClient:
         for delay in (0.075, 0.18, 0.32):
             await asyncio.sleep(delay)
             after = await self.sample(item, before)
-            if before.changed(after, verb) or (verb == "type" and self.verified):
+            try:
+                changed = before.changed(after, verb)
+            except verify.Transition:
+                if self.bound or self.s.target:
+                    raise RuntimeError("The bound window changed. Stopped.") from None
+                self.pending_check = True
+                self.verified = False
+                raise
+            if changed or (verb == "type" and self.verified):
                 self.pending_check = False
                 return result
         self.pending_check = True

@@ -179,10 +179,14 @@ BUTTON_DOWN = {"left": MOUSEEVENTF_LEFTDOWN, "right": MOUSEEVENTF_RIGHTDOWN, "mi
 BUTTON_UP = {"left": MOUSEEVENTF_LEFTUP, "right": MOUSEEVENTF_RIGHTUP, "middle": MOUSEEVENTF_MIDDLEUP}
 
 
+TYPE_GAP_S = 0.015
+
+
 class WindowsBackend:
     name = "sendinput"
-    type_gap = 0.015
-    type_limit = 1000
+    type_gap = TYPE_GAP_S
+    type_limit = 1_000
+    max_type_chars = 1_000
 
     def typing_target(self):
         if any(self._user32.GetAsyncKeyState(vk) & 0x8000 for vk in (0x5B, 0x5C, *range(0xA0, 0xA6))):
@@ -270,20 +274,26 @@ class WindowsBackend:
             return
         if e.kind == "unicode":
             # Line breaks and tabs go as VK_RETURN / VK_TAB: most Windows controls
-            # ignore a KEYEVENTF_UNICODE LF or TAB. Everything else is UTF-16 units.
+            # ignore a KEYEVENTF_UNICODE LF or TAB. Everything else is UTF-16 units,
+            # sent one character per SendInput call with TYPE_GAP_S between calls
+            # (public #939, #1260) and a 4 ms settle after the last character.
             text = (e.text or "").replace("\r\n", "\n")
-            inputs = []
-            for ch in text:
+            if not text:
+                return
+            for idx, ch in enumerate(text):
+                if idx > 0:
+                    time.sleep(TYPE_GAP_S)
                 vk = VK_NAMES["return"] if ch in ("\n", "\r") else VK_NAMES["tab"] if ch == "\t" else None
                 if vk is not None:
-                    inputs.extend(self._vk_inputs(vk, up=False))
-                    inputs.extend(self._vk_inputs(vk, up=True))
+                    self._dispatch(self._vk_inputs(vk, up=False) + self._vk_inputs(vk, up=True))
                     continue
                 units = ch.encode("utf-16-le")
+                inputs = []
                 for i in range(0, len(units), 2):
                     code_unit = units[i] | (units[i + 1] << 8)
                     inputs.append(_key_input(scan=code_unit, flags=KEYEVENTF_UNICODE))
                     inputs.append(_key_input(scan=code_unit, flags=KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
-            self._dispatch(inputs)
+                self._dispatch(inputs)
+            time.sleep(0.004)
             return
         raise ValueError(f"unknown event kind {e.kind}")

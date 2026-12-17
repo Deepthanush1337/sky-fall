@@ -61,3 +61,28 @@ def test_pipeline_requests_snapshots_only_when_a_partial_can_start(monkeypatch, 
     assert requests == [*partials, final]
     assert finals == ["speech"]
     assert snapshots == [len(pcm) for pcm in partials]
+
+
+def test_slow_wav_playback_does_not_spend_retry_on_a_partial(monkeypatch):
+    calls, intents = [], []
+    tick = 0
+
+    async def chunks():
+        nonlocal tick
+        for _ in range(2):
+            for chunk in [SPEECH] * 10 + [bytes(3200)] * 5:
+                tick += 2  # a scheduler stall longer than the partial interval
+                yield chunk, RATE
+                await asyncio.sleep(0)
+
+    async def transcribe(pcm, rate):
+        calls.append(pcm)
+        if len(calls) == 1:
+            raise RuntimeError("temporary failure")
+        return "Open a new tab"
+
+    monkeypatch.setattr(voice, "time", SimpleNamespace(monotonic=lambda: tick, perf_counter=time.perf_counter))
+    pipe = VoicePipeline(SimpleNamespace(transcribe=transcribe), None, on_intent=intents.append)
+    asyncio.run(pipe.run(chunks(), recorded=True))
+    assert calls == [SPEECH * 10 + SILENCE] * 2
+    assert intents == ["Open a new tab"]

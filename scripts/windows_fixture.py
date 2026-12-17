@@ -12,6 +12,28 @@ from PIL import Image
 import win32gui
 
 
+async def display_password_mask(screen, region):
+    """Check only fixture pixels in memory. No frame is logged, saved or sent."""
+    child = await native.Surface.start(screen, None, False, privacy={"SKYFALL_SCAN_TEXT": "0"})
+    try:
+        packets = await child.exchange()
+        with Image.open(io.BytesIO(packets[0][HEADER.size :])) as image:
+            sx, sy = image.width / screen.width_pt, image.height / screen.height_pt
+            x, y = region[0] - screen.x, region[1] - screen.y
+
+            def extrema(top):
+                box = (round((x + 130) * sx), round((y + top) * sy),
+                       round((x + 365) * sx), round((y + top + 10) * sy))
+                assert 0 <= box[0] < box[2] <= image.width and 0 <= box[1] < box[3] <= image.height
+                return image.crop(box).convert("L").getextrema()
+
+            assert extrema(19)[1] > 100, "fixture not visible on display"
+            assert extrema(60)[1] < 20, "password field visible with secret scanning off"
+            print("Full-screen password blackout verified with optional scanning off")
+    finally:
+        await child.close()
+
+
 async def privacy(screen, app):
     filters = {"SKYFALL_REDACT_RECTS": "120,120,250,100", "SKYFALL_NEVER_SHARE": app.name}
     for key, value in filters.items():
@@ -81,13 +103,18 @@ async def routine():
 
         for mode in ("dry-run", "background"):
             s = Session(Config(), "ollama:local", "run Look up", 1, mode == "background", print, mode=mode, target=app)
-            s.recipe = teach.materialize(entry, "Hello")
+            s.recipe = teach.materialize(entry, "Sunset Ridge 2026")
             s.controls = entry["controls"]
             s.select_screen(screen)
             with patch.object(_http, "client", side_effect=AssertionError("unexpected provider request")):
                 code = await s.run()
             assert code == 0, mode
-        assert b"pressed name=Hello" in proc.stdout.readline()
+        receipt = proc.stdout.readline().rstrip(b"\r\n")
+        assert receipt == b"pressed name=Sunset Ridge 2026", (
+            "Fixture button did not receive the expected query",
+            len(receipt),
+            proc.poll(),
+        )
         print("Routine replay verified via Hub and native surface")
     finally:
         if proc.poll() is None:
@@ -146,6 +173,7 @@ async def test():
             print("UIA field and button verified.")
         finally:
             await child.close()
+        await display_password_mask(screen, m["region"])
         await privacy(screen, app)
     finally:
         if proc.poll() is None:

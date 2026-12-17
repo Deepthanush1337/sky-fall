@@ -121,10 +121,10 @@ class VoicePipeline:
         probability, _ = await self._addressed(text, partial=True)
         return text if probability is not None and probability >= self.act_threshold else ""
 
-    async def run(self, chunks: AsyncIterator[tuple[bytes, int]]) -> list[VoiceEvent]:
+    async def run(self, chunks: AsyncIterator[tuple[bytes, int]], *, recorded: bool = False) -> list[VoiceEvent]:
         start = time.monotonic()
         vad: EnergyVAD | None = None
-        last_partial = 0.0
+        audio_time = last_partial = 0.0
         self.had_final_decision_failure = False
         self._fired = False
         pending: asyncio.Task | None = None
@@ -174,11 +174,16 @@ class VoicePipeline:
             async for pcm, rate in chunks:
                 if vad is None:
                     vad = EnergyVAD(rate=rate)
+                # File playback may stall under load. A slow scheduler must not
+                # create extra transcription calls for the same recorded words.
+                if recorded:
+                    audio_time += len(pcm) // 2 / rate
+                now = audio_time if recorded else time.monotonic()
                 # Copy the utterance so far only when we can submit it.
                 partial_due = (
                     accept_partials
                     and (pending is None or pending.done())
-                    and time.monotonic() - last_partial >= self.partial_every_s
+                    and now - last_partial >= self.partial_every_s
                 )
                 fed = False
                 for ev in vad.feed(pcm, emit_speech=partial_due):
@@ -189,13 +194,15 @@ class VoicePipeline:
                             early = EarlyTranscriber(self.stt, rate, noise_db=vad.noise_db)
                         fed = True  # this chunk is the VAD's pre-roll, not the pause
                         accept_partials = True
-                        last_partial = time.monotonic()
+                        last_partial = now
                         self._fired = False
                     elif ev.kind == "speech":
                         if early is not None and not fed:
                             early.feed(pcm, ev.pcm)
                             fed = True
-                        last_partial = time.monotonic()
+                        if recorded and vad.in_pause:
+                            continue  # wait for the final transcript or more speech
+                        last_partial = now
                         pending_fired = False
                         pending = asyncio.create_task(partial(ev.pcm, rate))
                     elif ev.kind == "end":

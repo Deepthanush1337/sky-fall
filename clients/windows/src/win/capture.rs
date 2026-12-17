@@ -27,6 +27,8 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
+use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
@@ -255,8 +257,15 @@ pub struct WinCapture {
 
 impl WinCapture {
     pub fn new(target: Option<TargetBinding>) -> Result<WinCapture, String> {
-        if !GraphicsCaptureSession::IsSupported().unwrap_or(false) {
-            return Err("capture: Windows.Graphics.Capture is not supported here (Windows 10 1903 or later)".into());
+        let mut session = 0u32;
+        // SAFETY: a plain out-parameter call on this process's own id.
+        let session = unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }
+            .ok()
+            .map(|_| session);
+        let supported =
+            GraphicsCaptureSession::IsSupported().map_err(|e| format!("{} ({:#010x})", e.message(), e.code().0));
+        if let Some(why) = frame::capture_unavailable(session, supported) {
+            return Err(why);
         }
         let monitors = monitors();
         if monitors.is_empty() {
@@ -323,7 +332,7 @@ impl WinCapture {
     }
 
     fn encode(&self, img: Bgra, owner: Option<TargetBinding>) -> Result<Frame, String> {
-        let img = frame::downscale(img, frame::MAX_WIDTH);
+        let img = frame::fit(img, frame::MAX_EDGE);
         Ok(Frame {
             jpeg: self.jpeg.encode(&img)?,
             width: img.width,
@@ -447,7 +456,7 @@ fn protect(img: &mut Bgra, region: [f64; 4], target: Option<TargetBinding>) -> R
     let mut apps = std::collections::HashSet::new();
     if let Some(t) = target {
         apps.insert(t);
-    } else if !policy.apps.is_empty() || policy.scan {
+    } else {
         for w in probe::raw_windows().into_iter().filter(|w| w.on_screen()) {
             let (pid, _) = winlist::owner(&w);
             if let Some(start_time) = probe::start_time(pid) {
@@ -457,18 +466,24 @@ fn protect(img: &mut Bgra, region: [f64; 4], target: Option<TargetBinding>) -> R
             }
         }
     }
+    let scan = target.is_some() || policy.scan;
+    let mut reader = super::ax::WinAx::for_masks(scan)?;
     for app in apps {
         let path = probe::image_path(app.pid).ok_or("privacy: cannot identify process")?;
         let name = path.rsplit('\\').next().ok_or("privacy: missing image name")?;
         if policy.deny(name) {
             return Err("privacy: excluded app in capture".into());
         }
-        if target.is_some() || policy.scan {
-            let nodes = super::ax::WinAx::new(false)?.tree(app, region, size)?;
+        {
+            let nodes = reader.tree(app, region, size)?;
             if nodes.is_empty() || probe::start_time(app.pid) != Some(app.start_time) {
                 return Err("capture: cannot verify protected fields".into());
             }
-            firewall::masks(&nodes, &mut masks)?;
+            if scan {
+                firewall::masks(&nodes, &mut masks)?;
+            } else {
+                firewall::password_masks(&nodes, &mut masks)?;
+            }
         }
     }
     for r in masks {

@@ -112,6 +112,11 @@ class EnergyVAD:
             self._pre = []
         return out
 
+    @property
+    def in_pause(self) -> bool:
+        """The current chunk is quiet, including the final hangover chunk."""
+        return self._silent_samples > 0
+
     def utterance(self) -> bytes:
         """The open utterance so far (pre-roll included), or b"" between utterances."""
         return bytes(self._buf) if self._active else b""
