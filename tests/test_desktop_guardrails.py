@@ -7,12 +7,12 @@ from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from skyfall.desktop import teach, verify, wire
 from skyfall.server.routines import locate
 from skyfall.tasks.routines import Step
-from skyfall.types import Frame
+from skyfall.types import DisplayGeometry, Frame
 from test_routine_steps import table, BUTTON, FIELD
 
 
@@ -189,3 +189,209 @@ def test_window_transition_requires_confirmation_before_more_input(monkeypatch):
         with pytest.raises(RuntimeError, match="unverified"):
             asyncio.run(client.apply(dict(line=line, frame_seq=1)))
     assert calls == [item]
+
+
+def test_multiple_fields_use_distinct_public_inputs_and_unique_live_ids():
+    r = teach.Recorder("FixtureApp")
+    city = dict(FIELD, role="field", placeholder="City", id="city")
+    category = dict(city, n=2, placeholder="Category", id="category", y=43)
+    r.click(table(city, category), 10, 14)
+    r.observe(table(dict(city, value="previouscity"), category))
+    r.click(table(city, category), 10, 44)
+    r.observe(table(city, dict(category, value="previouscategory")))
+    entry = r.finish("Filter")
+    assert "previous" not in json.dumps(entry)
+    values = ["New York", "Travel books"]
+    plan = teach.Routine.read(teach.materialize(entry, values)["plan"])
+    live = table(category, dict(city, n=6, x=33))
+    assert [step.resolve(live, plan.request).args["text"] for step in plan.steps] == values
+    for bad in (["London"], ["London", "sk-private"], ["Paris | Rome", "Maps"]):
+        with pytest.raises(ValueError):
+            teach.materialize(entry, bad)
+    for unsafe in (table(city, dict(city, n=9)), table(dict(city, help="Password")), table(dict(city, id="other"))):
+        assert plan.steps[0].resolve(unsafe, plan.request) is None
+
+
+def test_local_capability_stops_before_vision_or_planner(tmp_path, monkeypatch):
+    from test_routines import app
+
+    async def run():
+        async with app(tmp_path, monkeypatch, mode="background") as client:
+            await client.register()
+            client.session.capabilities.update({"windows.editor", "routines.local"})
+            client.session.cfg = replace(client.session.cfg, provider="openai:test")
+            monkeypatch.setattr("skyfall.cli._vendor_has_key", lambda *_: True)
+            client.frame(BUTTON)
+            result = await client.ask(routine_only=True)
+            assert result["state"] == "stopped" and not client.lines
+            assert "Local replay stopped" in client.data("error")[-1]["message"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("value", ["wrong", "pear"])
+def test_local_replay_requires_exact_value_readback(value, monkeypatch):
+    ref = teach.describe(FIELD, table(FIELD))
+    s = SimpleNamespace(live=True, recipe=True, target=True, controls=[ref])
+    c = wire.DesktopClient(s, None)
+    c.real = True
+    c.last_table = dict(table="table1", frame_seq=1, frame=[128, 96], elements=[FIELD])
+    calls = []
+
+    async def sample(item, previous=None):
+        data = {"elements": [dict(FIELD, value=value if previous else "old")]}
+        return verify.checkpoint(shot("black"), item, 1, 0, (), data)
+
+    async def post(item):
+        calls.append(item)
+
+    monkeypatch.setattr(c, "sample", sample)
+    monkeypatch.setattr(c, "post", post)
+    item = dict(line='type #1 "pear"', element=dict(n=1), target=dict(x=10, y=14))
+    if value == "wrong":
+        with pytest.raises(verify.Unchanged, match="exact"):
+            asyncio.run(c.apply(item))
+    else:
+        asyncio.run(c.apply(item))
+        assert c.verified
+    assert calls == [item]
+
+
+def test_unique_id_rename_needs_local_approval_before_post(monkeypatch):
+    old = dict(BUTTON, id="lookup")
+    new = dict(old, title="Find")
+    step = Step("press", old["role"], old["title"], automation_id="lookup")
+    assert step.resolve(table(new), "Lookup") is None
+    cmd = step.resolve(table(new), "Lookup", confirm_rename=True)
+    assert cmd.raw == "press #2"
+    s = SimpleNamespace(live=True, recipe=True, controls=[teach.describe(old, table(old))])
+    client = wire.DesktopClient(s, None)
+    client.real = True
+    client.last_table = dict(elements=[new], frame=[128, 96])
+    prompts = []
+
+    async def reject(data):
+        prompts.append(data["summary"])
+        return False
+
+    monkeypatch.setattr(client, "confirm", reject)
+    monkeypatch.setattr(client, "post", lambda *_: pytest.fail("posted an unapproved substitution"))
+    with pytest.raises(RuntimeError, match="cancelled"):
+        asyncio.run(client.apply(dict(line=cmd.raw, element=dict(n=2))))
+    assert len(prompts) == 1 and "Find" in prompts[0]
+
+
+def test_drive_open_then_snap_transition_does_not_abort_as_bound_window(monkeypatch):
+    win1 = (101 << 32) | 501
+    win2 = (202 << 32) | 502
+    confirmations = []
+
+    async def allow_confirm(summary):
+        confirmations.append(summary)
+        return True
+
+    front = SimpleNamespace(front_pid=lambda: win2)
+    monkeypatch.setattr(wire, "WindowsFrontApp", lambda: front)
+    monkeypatch.setattr(wire, "bring_to_front", lambda app, tok: tok == win2)
+
+    s = SimpleNamespace(
+        live=True, recipe=None, target=None, prompt=allow_confirm, mode="drive", stop=SimpleNamespace(stopped=False)
+    )
+    client = wire.DesktopClient(s, None)
+    client.real = True
+    client.bound = win1
+    client._bound_seq = 1
+    client.seq = 1
+    client.frames[1] = Frame(b"", 400, 200, 0, seq=1, meta={"foreground": 999})
+    client.frames[2] = Frame(b"", 400, 200, 1, seq=2, meta={"foreground": win2})
+
+    fg = [win1]
+    monkeypatch.setattr(wire.native, "foreground", lambda: (fg[0], None))
+
+    async def sample(item, previous=None):
+        win = win2 if (previous is not None and item["line"] == "press win+right") else fg[0]
+        return verify.Checkpoint(win, win >> 32, (0, 0, 200, 100), (), None, b"a", ())
+
+    posted = []
+
+    async def post(item):
+        posted.append(item["line"])
+        if item["line"] == "press win+right":
+            fg[0] = win2
+            return {"via": "hid-events"}
+        if item["line"] == 'open "https://web.telegram.org"':
+            client.bound = win2
+            client._bound_seq = 2
+            return {"via": "open", "opened_app": "chrome"}
+        return {"via": "hid-events"}
+
+    monkeypatch.setattr(client, "sample", sample)
+    monkeypatch.setattr(client, "post", post)
+
+    # Whole-screen Drive: press win+right after open transitions cleanly instead of failing on bound.
+    with pytest.raises(verify.Transition):
+        asyncio.run(client.apply(dict(line="press win+right", frame_seq=1)))
+    assert client.pending_check and client.bound is None
+
+    # Turn 2 sees the new window; open asks confirmation via the pill instead of aborting blindly.
+    res = asyncio.run(client.apply(dict(line='open "https://web.telegram.org"', frame_seq=2)))
+    assert res == {"via": "open", "opened_app": "chrome"}
+    assert not client.pending_check
+    assert len(confirmations) == 1
+
+    # Single-app sessions (target set) still abort fail-closed if the bound window changes.
+    s_single = SimpleNamespace(live=True, recipe=None, target=SimpleNamespace(pid=501, name="app"), prompt=None)
+    client_single = wire.DesktopClient(s_single, None)
+    client_single.real = True
+
+    async def single_sample(item, previous=None):
+        return verify.Checkpoint(win2 if previous else win1, 1, (), (), None, b"a", ())
+
+    async def noop_post(item):
+        return {"via": "hid-events"}
+
+    monkeypatch.setattr(client_single, "sample", single_sample)
+    monkeypatch.setattr(client_single, "post", noop_post)
+    with pytest.raises(RuntimeError, match="bound window changed"):
+        asyncio.run(client_single.apply(dict(line="press win+right", frame_seq=1)))
+
+    # External focus theft BEFORE post in the same turn still refuses with "Focus drifted".
+    client_theft = wire.DesktopClient(SimpleNamespace(live=True, recipe=None, target=None, prompt=None), None)
+    client_theft.real = True
+    client_theft.bound = win1
+    client_theft._bound_seq = 1
+    client_theft.frames[1] = Frame(b"", 400, 200, 0, seq=1, meta={"foreground": 999})
+    monkeypatch.setattr(wire.native, "foreground", lambda: (win2, None))
+
+    async def theft_sample(item, previous=None):
+        return verify.Checkpoint(win2, win2 >> 32, (0, 0, 200, 100), (), None, b"b", ())
+
+    monkeypatch.setattr(client_theft, "sample", theft_sample)
+    monkeypatch.setattr(client_theft, "post", lambda *_: pytest.fail("posted into drifted focus"))
+    with pytest.raises(RuntimeError, match="Focus drifted"):
+        asyncio.run(client_theft.apply(dict(line="press win+right", frame_seq=1)))
+
+
+def test_whole_window_root_focus_detects_omnibox_typing_and_clamps_bounds():
+    display = DisplayGeometry(1, 0, 0, 1280, 720, 1)
+    root_hwnd = 4242
+
+    def make_chrome_frame(url_text):
+        im = Image.new("RGB", (1280, 720), "white")
+        draw = ImageDraw.Draw(im)
+        draw.rectangle((0, 0, 1280, 80), fill="#f1f3f4")
+        if url_text:
+            draw.text((140, 44), url_text, fill="black")
+        buf = BytesIO()
+        im.save(buf, "JPEG", quality=92)
+        return Frame(buf.getvalue(), 1280, 720, 0, display=display)
+
+    # Window border extends -8px offscreen on Windows; whole-window root focus detects top-bar edit.
+    item = dict(line='type "https://web.telegram.org"', target=None)
+    token = (root_hwnd << 32) | 777
+    before = verify.checkpoint(make_chrome_frame(""), item, token, root_hwnd, (-8, -8, 1288, 728), None)
+    after = verify.checkpoint(
+        make_chrome_frame("https://web.telegram.org"), item, token, root_hwnd, (-8, -8, 1288, 728), None, before.crop
+    )
+    assert before.crop == (0, 0, 1280, 720)
+    assert before.changed(after, "type")

@@ -234,6 +234,7 @@ def launch_spec(name):
     """Resolve only fixed trusted executable locations. No shell or PATH search."""
     from urllib.parse import urlsplit
     import win32api
+    from ..instant import WINDOWS_SITES
 
     key = name.strip().casefold().removesuffix(".exe")
     system = Path(win32api.GetSystemDirectory())
@@ -242,19 +243,35 @@ def launch_spec(name):
         return [str(system / known[key])], {
             "calc.exe": {"calculatorapp.exe", "calc.exe", "applicationframehost.exe"}
         }.get(known[key], {known[key]})
+    name = WINDOWS_SITES.get(key, name)
     url = urlsplit(name)
-    if key in {"chrome", "google chrome", "googlechrome"} or (
-        url.scheme in {"https", "http"} and url.hostname and not link_error(name)
-    ):
-        for folder in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+    web = url.scheme in {"https", "http"} and bool(url.hostname) and not link_error(name)
+    # Do not pass arbitrary app names, arguments or protocols to a shell.
+    apps = [
+        ({"chrome", "google chrome", "googlechrome"}, "Google/Chrome/Application/chrome.exe", True),
+        ({"edge", "microsoft edge", "msedge"}, "Microsoft/Edge/Application/msedge.exe", True),
+        ({"firefox", "mozilla firefox"}, "Mozilla Firefox/firefox.exe", True),
+        ({"brave", "brave browser"}, "BraveSoftware/Brave-Browser/Application/brave.exe", True),
+        ({"vs code", "vscode", "visual studio code", "code"}, "Microsoft VS Code/Code.exe", False),
+        ({"spotify"}, "Spotify/Spotify.exe", False),
+    ]
+    for aliases, relative, browser in apps:
+        if not (web and browser) and key not in aliases:
+            continue
+        for folder in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "APPDATA"):
             root = os.environ.get(folder)
             if not root or not Path(root).is_absolute():
                 continue
-            path = Path(root) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            if folder == "APPDATA" and key != "spotify":
+                continue
+            path = Path(root) / relative
+            if key in {"vs code", "vscode", "visual studio code", "code"} and folder == "LOCALAPPDATA":
+                path = Path(root) / "Programs" / relative
             if path.is_file():
-                return [str(path), name if url.scheme else "about:blank"], {"chrome.exe"}
-        raise RuntimeError("Chrome is not installed in a standard location.")
-    raise RuntimeError("Cannot safely open that app directly. Use the Start menu.")
+                return [str(path), *([name] if web else [])], {path.name.casefold()}
+    if web:
+        raise RuntimeError("No supported browser found. Install Chrome, Edge, Firefox or Brave.")
+    raise RuntimeError("No verified installation found for that app. Open it manually and try again.")
 
 
 async def launch(name, stop):
@@ -267,7 +284,10 @@ async def launch(name, stop):
         await asyncio.sleep(0.08)
         token, path = foreground()
         if token and path and path.name.lower() in expected:
-            if path.name.lower() == "chrome.exe" and path.resolve() != Path(argv[0]).resolve():
+            if (
+                path.name.lower() not in {"calculatorapp.exe", "applicationframehost.exe", "mspaint.exe", "notepad.exe"}
+                and path.resolve() != Path(argv[0]).resolve()
+            ):
                 continue
             await asyncio.sleep(0.35)
             if not stop.stopped and foreground()[0] == token:
@@ -293,7 +313,9 @@ def focused_control(token):
     if not token or not ctypes.windll.user32.GetGUIThreadInfo(0, ctypes.byref(info)) or info.active != token >> 32:
         raise RuntimeError("Foreground window changed. Stopped.")
     hwnd = info.focus or info.active
-    if win32process.GetWindowThreadProcessId(hwnd)[1] != token & 0xFFFFFFFF:
+    pid = token & 0xFFFFFFFF
+    root = token >> 32
+    if win32process.GetWindowThreadProcessId(hwnd)[1] != pid and not win32gui.IsChild(root, hwnd):
         raise RuntimeError("Unknown focused process. Stopped.")
     if info.caret == hwnd:
         x, y = win32gui.ClientToScreen(hwnd, (info.rect.left, info.rect.top))

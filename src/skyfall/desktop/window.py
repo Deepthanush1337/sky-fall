@@ -519,7 +519,12 @@ class Workspace(Floating):
         self.landmarks_box = QCheckBox("Visual landmarks")
         self.landmarks_box.setToolTip("Number candidate screen controls before planner turns")
         self.review_box = QCheckBox("Review clicks")
-        self.review_box.setToolTip("Send the unmarked frame to the same planner again. Disagreement stops the task.")
+        self.review_box.setToolTip("Require a blind second opinion for pixel clicks. Disagreement stops the task.")
+        self.review_model = QLineEdit()
+        self.review_model.setAccessibleName("Click review provider and model")
+        self.review_model.setPlaceholderText("Reviewer · provider:model (blank uses planner)")
+        self.review_model.hide()
+        self.review_box.toggled.connect(self.review_model.setVisible)
         self.goal_check_box = QCheckBox("Save check")
         self.goal_check_box.setToolTip("Check accessibility text and, if enabled, local OCR for unsaved changes")
         row(pane, label("Model", "heading"), None, self.provider)
@@ -529,6 +534,7 @@ class Workspace(Floating):
         row(pane, label("Area"), None, self.area_button, self.clear_area_button)
         row(pane, label("Safety model"), None, self.decider)
         row(pane, self.local_ocr_box, self.landmarks_box, self.goal_check_box, self.review_box)
+        pane.addWidget(self.review_model)
         row(
             pane,
             self.secret,
@@ -559,6 +565,7 @@ class Workspace(Floating):
             self.landmarks_box.setChecked(cfg.use_landmarks)
             self.goal_check_box.setChecked(cfg.goal_check)
             self.review_box.setChecked(cfg.review_clicks)
+            self.review_model.setText(cfg.review_provider)
             configured = cfg.provider
             # If the default provider has no key, offer an already configured
             # vision model. Sharing still requires explicit endpoint consent.
@@ -648,6 +655,7 @@ class Workspace(Floating):
             cfg.use_landmarks = self.landmarks_box.isChecked()
             cfg.goal_check = self.goal_check_box.isChecked()
             cfg.review_clicks = self.review_box.isChecked()
+            cfg.review_provider = self.review_model.text().strip()
         return cfg
 
     def store_key(self, *, clear=False):
@@ -742,6 +750,7 @@ class Workspace(Floating):
             self.landmarks_box.setVisible(not self._demo)
             self.goal_check_box.setVisible(not self._demo)
             self.review_box.setVisible(not self._demo)
+            self.review_model.setVisible(not self._demo and self.review_box.isChecked())
         self.scope.setText(tip)
         self.go.setToolTip(action + " (Enter)")
         self.go.setAccessibleName(action)
@@ -805,7 +814,7 @@ class Workspace(Floating):
         name, ok = QInputDialog.getText(
             self,
             "Record routine",
-            "Record clicks and search field changes in "
+            "Record clicks and public fields (Search, City, Category and similar) in "
             + target.name
             + " for up to 60 seconds. Only control labels and placeholders are saved. Choose a routine name.",
         )
@@ -845,11 +854,17 @@ class Workspace(Floating):
                 "Select " + entry["plan"]["target"] + " and Preview or Background under Controls."
             )
             return
-        term = ""
-        if any("word" in step for step in entry["plan"]["steps"]):
-            term, ok = QInputDialog.getText(self, "Routine variable", "Public search phrase (up to 96 characters)")
+        term = []
+        fields = [step for step in entry["plan"]["steps"] if "word" in step]
+        for index, field in enumerate(fields, 1):
+            value, ok = QInputDialog.getText(
+                self,
+                f"Routine input {index} of {len(fields)}",
+                f"{field['label']} · Public text only (up to 96 characters)",
+            )
             if not ok:
                 return
+            term.append(value)
         try:
             recipe = materialize(entry, term)
         except ValueError as exc:
@@ -915,7 +930,7 @@ class Workspace(Floating):
         pane.addWidget(label("Voice controls", "title"))
         pane.addWidget(
             label(
-                "Use the mic for an editable draft. Voice Drive acts after each pause and listens for stop during each task. Both transcribe audio locally."
+                "Choose the language you speak for more accurate commands. Use the mic to edit names before sending. Voice Drive accepts pause, change task to, resume and stop."
             )
         )
         pane.addSpacing(4)
@@ -928,8 +943,34 @@ class Workspace(Floating):
             ("Canary 180M Flash", "canary:180m-flash"),
         ]:
             self.speech.addItem(title, spec)
+        if local_speech.installed("whisper:turbo"):
+            self.speech.setCurrentIndex(self.speech.findData("whisper:turbo"))
         self.speech.currentIndexChanged.connect(self.voice_status)
-        pane.addWidget(self.speech)
+        self.voice_language = QComboBox()
+        self.voice_language.setAccessibleName("Speech recognition language")
+        for title, code in [
+            ("English", "en"),
+            ("Auto detect", ""),
+            ("Hindi", "hi"),
+            ("Telugu", "te"),
+            ("Tamil", "ta"),
+            ("Kannada", "kn"),
+            ("Malayalam", "ml"),
+            ("Spanish", "es"),
+        ]:
+            self.voice_language.addItem(title, code)
+        from ..audio.stt import normalize_language
+
+        try:
+            configured = load_config().stt_language
+            if configured:
+                code = normalize_language(configured)
+                if self.voice_language.findData(code) < 0:
+                    self.voice_language.addItem(code, code)
+                self.voice_language.setCurrentIndex(self.voice_language.findData(code))
+        except ValueError:
+            pass
+        row(pane, self.speech, self.voice_language)
         self.voice_info = label("")
         pane.addWidget(self.voice_info)
         self.install = button("Download model", self.install_voice, style="primary")
@@ -1074,9 +1115,10 @@ class Workspace(Floating):
         self.listening.stop.setEnabled(True)
         self.listening.show()
         model = self.speech.currentData()
+        language = self.voice_language.currentData()
         self.begin(
             "voice",
-            lambda: asyncio.run(dictate(self.finish, self.discard, load_config().stt_language, voice_model=model)),
+            lambda: asyncio.run(dictate(self.finish, self.discard, language, voice_model=model)),
         )
         self.dock(self.screen(), center)
 
@@ -1115,7 +1157,7 @@ class Workspace(Floating):
                 raise ValueError("The selected app closed. Choose an app or the entire display again.")
             if target and mode == "drive":
                 raise ValueError("Select Background for a single app or Entire display for Drive.")
-            decider = self.decider.currentText() if not self._demo else "local"
+            decider = self.decider.currentText() if not self._demo and not recipe else "local"
             if decider == "structured":
                 decider += ":" + self.spec()
             if decider == "gemini-decision" and not cli._vendor_has_key(self.current_config(), decider):
@@ -1125,7 +1167,7 @@ class Workspace(Floating):
             privacy = self.privacy_policy() if not self._demo else {}
             area = None if (self._demo or target) else self.area
             session = Session(
-                self.current_config(),
+                load_config() if recipe else self.current_config(),
                 self.spec(),
                 "Voice Drive" if handsfree else self.editor.toPlainText(),
                 self.display.currentIndex() + 1,
@@ -1139,10 +1181,13 @@ class Workspace(Floating):
                 typed_line=self.typed_line,
                 privacy=privacy,
                 area=area,
+                recipe=recipe,
             )
-            session.recipe, session.controls = recipe, controls
+            session.controls = controls
             session.voice_stop = handsfree
             session.voice_model = self.speech.currentData()
+            if handsfree:
+                session.cfg.stt_language = self.voice_language.currentData()
             self.overlay.clear()
             if not session.demo:
                 screen = self.display.currentData()
@@ -1175,15 +1220,26 @@ class Workspace(Floating):
                     detail = (
                         f"Requests and full screen images can go to {session.destination} ({session.cfg.provider}). "
                         "Speech is transcribed locally. Nearby voices can trigger actions. "
-                        "During actions the microphone listens locally for stop. Other speech is discarded. Sessions last up to 10 minutes with a 60-second idle limit. "
+                        "Say stop, pause, or change task to followed by a new request. Say resume to continue. After input, give a new request before resuming. Sessions last up to 10 minutes with a 60-second idle limit. "
                         "Press Esc twice or click Stop at any time. Protected steps stop the session."
                     )
-                if session.cfg.review_clicks:
-                    detail += " Click review sends the unmarked frame and task to this planner a second time."
+                if recipe:
+                    box.setWindowTitle("Local routine")
+                    box.setText(f"{self.mode.currentText()} · {recipe['name']} in {target_label}?")
+                    detail += (
+                        " Skyfall uses local controls only. If matching fails, replay stops without contacting a model."
+                    )
+                elif session.cfg.review_clicks:
+                    reviewer = session.cfg.review_provider or session.cfg.provider
+                    detail += f" Click review sends the unmarked frame and task to {reviewer}."
                 box.setInformativeText(detail + f" Decision model · {decider}. Skyfall minimizes during capture.")
                 box.setStandardButtons(QMessageBox.StandardButton.Cancel)
                 allow = box.addButton(
-                    "Start Voice Drive" if handsfree else "Share and " + self.mode.currentText().lower(),
+                    "Start Voice Drive"
+                    if handsfree
+                    else "Continue locally"
+                    if recipe
+                    else "Share and " + self.mode.currentText().lower(),
                     QMessageBox.ButtonRole.AcceptRole,
                 )
                 box.setDefaultButton(QMessageBox.StandardButton.Cancel)
@@ -1247,6 +1303,7 @@ class Workspace(Floating):
                 "say:",
                 "  DENIED",
                 "  REFUSED",
+                "  PAUSED",
                 "  SKIPPED",
                 "  why:",
             )
@@ -1306,6 +1363,7 @@ class Workspace(Floating):
             self.endpoint,
             self.secret,
             self.speech,
+            self.voice_language,
             self.display,
             self.area_button,
             self.clear_area_button,
@@ -1313,6 +1371,7 @@ class Workspace(Floating):
             self.landmarks_box,
             self.goal_check_box,
             self.review_box,
+            self.review_model,
             self.custom,
             self.install,
             self.editor,
@@ -1375,6 +1434,7 @@ class Workspace(Floating):
             self.endpoint,
             self.secret,
             self.speech,
+            self.voice_language,
             self.display,
             self.area_button,
             self.clear_area_button,
@@ -1382,6 +1442,7 @@ class Workspace(Floating):
             self.landmarks_box,
             self.goal_check_box,
             self.review_box,
+            self.review_model,
             self.custom,
             self.editor,
             self.mic,

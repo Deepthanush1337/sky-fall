@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import AsyncExitStack
+from dataclasses import replace
 import hmac
 from io import BytesIO
 import json
@@ -77,6 +78,7 @@ class DesktopClient:
         self.executor = None
         self.identity = None
         self.bound = None
+        self._bound_seq = 0
         self.mutations = 0
         self.verified = False
         self.asked = False
@@ -125,7 +127,8 @@ class DesktopClient:
                     scale=1,
                 )
             ],
-            capabilities=["draw", "windows.editor", "ax.elements", "routines"],
+            capabilities=["draw", "windows.editor", "ax.elements", "routines"]
+            + (["routines.local"] if s.recipe else []),
             owner_nonce=nonce,
             owner_proof=owner_proof(token, OWNER_APP_ROLE, nonce),
         )
@@ -263,7 +266,18 @@ class DesktopClient:
             window, focus, rect = self.s.target.pid, 0, ()
         else:
             window = self.identity
-            focus, rect = native.focused_control(window)
+            try:
+                focus, rect = native.focused_control(window)
+            except RuntimeError:
+                if previous is None:
+                    raise
+                await asyncio.sleep(0.02)
+                await self.capture()
+                window = self.identity
+                if window != previous.window:
+                    focus, rect = 0, ()
+                else:
+                    focus, rect = native.focused_control(window)
         return verify.checkpoint(
             self.frames[self.seq], item, window, focus, rect, self.last_table, previous.crop if previous else None
         )
@@ -271,11 +285,20 @@ class DesktopClient:
     async def apply(self, item):
         verb = item["line"].split(maxsplit=1)[0]
         checked = verb in ("click", "double", "press", "type", "focus")
-        if self.pending_check and not checked and verb in MUTATING:
-            raise RuntimeError("Stopped after an unverified action.")
+        unverified = self.pending_check and not checked and verb in MUTATING
+        if unverified:
+            if not await self.confirm(
+                {"summary": "Previous action could not be verified. Allow this new step? " + item["line"][:160]}
+            ):
+                raise RuntimeError("Stopped after an unverified action.")
         if not (self.real and self.s.live and checked):
-            return await self.post(item)
-        if self.s.recipe and self.s.controls and self.step_index < len(self.s.controls) and item.get("element"):
+            result = await self.post(item)
+            if unverified:
+                self.pending_check = False
+            return result
+        if self.s.recipe:
+            if not self.s.controls or self.step_index >= len(self.s.controls) or not item.get("element"):
+                raise RuntimeError("Missing recorded control. Stopped.")
             from ..commands import element_name
 
             node = next(
@@ -298,7 +321,9 @@ class DesktopClient:
                 or abs((node["y"] + node["h"] / 2) / h - y) > 0.25
             ):
                 if not await self.confirm(
-                    {"summary": "Routine control changed. Use " + element_name(node)[:100] + " instead?"}
+                    {
+                        "summary": f"Routine control changed. Use {element_name(node)[:100]} instead of {ref['name'][:100]}?"
+                    }
                 ):
                     raise RuntimeError("Routine cancelled.")
             self.step_index += 1
@@ -310,9 +335,25 @@ class DesktopClient:
         before = await self.sample(item)
         if not self.s.target:
             original = self.frames.get(item["frame_seq"])
-            expected = self.bound or (original and original.meta.get("foreground"))
+            if self.bound and item.get("frame_seq", 0) <= self._bound_seq:
+                expected = self.bound
+            else:
+                if self.bound and original and original.meta.get("foreground") != self.bound:
+                    self.bound = None
+                expected = (original and original.meta.get("foreground")) or self.bound
             if before.window != expected or native.foreground()[0] != expected:
                 raise RuntimeError("Focus drifted since planning. No input sent.")
+        expected = None
+        if self.s.recipe and verb == "type":
+            from hashlib import blake2s
+
+            if not self.last_table or not item.get("element"):
+                raise RuntimeError("Missing routine field. Nothing typed.")
+            table = parse_table(self.last_table)
+            cmd = parse_line(item["line"], width=table.width, height=table.height, elements=table)
+            if not isinstance(cmd, Command) or cmd.verb != "el_type" or cmd.args["el"] != item["element"]["n"]:
+                raise RuntimeError("Invalid routine field. Nothing typed.")
+            expected = blake2s(cmd.args["text"].encode()).digest()
         result = await self.post(item)
         for delay in (0.075, 0.18, 0.32):
             await asyncio.sleep(delay)
@@ -320,16 +361,25 @@ class DesktopClient:
             try:
                 changed = before.changed(after, verb)
             except verify.Transition:
-                if self.bound or self.s.target:
+                if self.s.target:
                     raise RuntimeError("The bound window changed. Stopped.") from None
+                self.bound = None
                 self.pending_check = True
                 self.verified = False
                 raise
+            if expected is not None:
+                if after.value != expected:
+                    continue
+                self.verified = True
+                self.pending_check = False
+                return result
             if changed or (verb == "type" and self.verified):
                 self.pending_check = False
                 return result
         self.pending_check = True
         self.verified = False
+        if expected is not None:
+            raise verify.Unchanged("Could not verify the exact field value. Check the app before continuing.")
         raise verify.Unchanged("No observable change. Paused to inspect the target.")
 
     async def post(self, item):
@@ -342,7 +392,10 @@ class DesktopClient:
         if self.real:
             self.source.check()
         line = item["line"]
-        s(f"cmd {item['cmd_id']}  {line}")
+        shown = "type [routine input]" if s.recipe and line.startswith("type ") else line
+        s(f"cmd {item['cmd_id']}  {shown}")
+        if getattr(s, "voice_monitor", None) and s.live and line.split(maxsplit=1)[0] in MUTATING:
+            s.input_started = True
         if item.get("element") and s.mode == "background":
             return await self.background(item)
         table = None
@@ -376,19 +429,21 @@ class DesktopClient:
             raise ValueError("Use Background for single-app actions.")
         if cmd.verb == "open":
             self.bound, app = await native.launch(cmd.args["text"], s.stop)
+            self._bound_seq = self.seq
             self.mutations += 1
             self.verified = not (cmd.args["text"]).startswith(("https:", "http:"))
             return {"via": "open", "opened_app": app}
-        if self.real and self.bound and native.foreground()[0] != self.bound:
+        expected_bound = self.bound if item.get("frame_seq", 0) <= self._bound_seq else None
+        if self.real and expected_bound and native.foreground()[0] != expected_bound:
             raise ValueError("The opened app lost focus. No keys sent.")
-        editor = (
-            cmd.verb == "type" and self.bound and getattr(native.foreground()[1], "name", "").lower() == "notepad.exe"
-        )
+        fg_token, fg_path = native.foreground() if (self.real or expected_bound) else (None, None)
+        editor_token = expected_bound or fg_token
+        editor = cmd.verb == "type" and editor_token and getattr(fg_path, "name", "").lower() == "notepad.exe"
         if editor:
             for _ in range(30):
-                if s.stop.stopped or native.foreground()[0] != self.bound:
+                if s.stop.stopped or native.foreground()[0] != editor_token:
                     raise RuntimeError("Notepad lost focus. No text sent.")
-                if native.editor_text(self.bound) == "":
+                if native.editor_text(editor_token) == "":
                     break
                 await asyncio.sleep(0.07)
             else:
@@ -401,7 +456,7 @@ class DesktopClient:
             self.verified = False
         if editor:
             for _ in range(15):
-                if native.editor_text(self.bound) == cmd.args["text"]:
+                if native.editor_text(editor_token) == cmd.args["text"]:
                     self.verified = True
                     break
                 await asyncio.sleep(0.05)
@@ -426,6 +481,7 @@ class DesktopClient:
         if reply["cmd_id"] != item["cmd_id"] or not reply["ok"]:
             raise RuntimeError(reply.get("error") or "The app refused the action.")
         self.mutations += 1
+        self.verified = False
         return reply.get("observed", {})
 
     async def listen(self):
@@ -447,6 +503,17 @@ class DesktopClient:
                 for item in d["cmds"]:
                     try:
                         observed = await self.apply(item)
+                    except verify.Transition as exc:
+                        s("  PAUSED " + str(exc))
+                        await self.send(
+                            "computer.command.results",
+                            results=[
+                                dict(cmd_id=item["cmd_id"], at=self.clock.now(), ok=False, error="postcondition_failed")
+                            ],
+                        )
+                        if s.live:
+                            refresh = 0
+                        break
                     except verify.Unchanged as exc:
                         s("  REFUSED " + str(exc))
                         await self.send(
@@ -455,6 +522,8 @@ class DesktopClient:
                                 dict(cmd_id=item["cmd_id"], at=self.clock.now(), ok=False, error="postcondition_failed")
                             ],
                         )
+                        if s.live:
+                            refresh = 0
                         break
                     except Exception as exc:
                         s("  REFUSED " + str(exc))
@@ -510,7 +579,8 @@ class DesktopClient:
 
 async def run_client(s):
     token = take_owner_token() or secrets.token_hex(32)
-    hub = Hub(s.cfg, owner_token=token, owner_line=s.typed_line)
+    cfg = replace(s.cfg, decider="local", pointer="", review_clicks=False) if s.recipe else s.cfg
+    hub = Hub(cfg, owner_token=token, owner_line=s.typed_line)
     async with AsyncExitStack() as resources:
         resources.push_async_callback(aclose_all)
         try:
