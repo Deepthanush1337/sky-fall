@@ -895,7 +895,7 @@ class ChatGPTProvider:
                     task = asyncio.ensure_future(
                         client.request("turn/interrupt", {"threadId": thread_id, "turnId": turn_id}, timeout=5)
                     )
-                    task.add_done_callback(lambda t: t.cancelled() or t.exception())
+                    task.add_done_callback(_drain_task_exception)
                 except RuntimeError:
                     pass  # the event loop is already shutting down
             self.timing.mark_done()
@@ -909,6 +909,11 @@ class ChatGPTProvider:
             await client.reply(msg, {"decision": "abort"})
         else:
             await client.reply(msg, error={"code": -32601, "message": "not supported by Skyfall"})
+
+
+def _drain_task_exception(task: asyncio.Task[Any]) -> None:
+    if not task.cancelled():
+        task.exception()
 
 
 def create(model: str, config: Any) -> ChatGPTProvider:

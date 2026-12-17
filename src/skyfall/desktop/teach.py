@@ -103,5 +103,6 @@ async def record(screen, app, name, cancel, finish):
             await asyncio.sleep(0.012)
         if not cancel.is_set():
             return recorder.finish(name)
+        return None
     finally:
         await surface.close()
