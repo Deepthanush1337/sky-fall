@@ -319,7 +319,7 @@ def language(supported: tuple[str, ...]) -> str:
 
             wanted += list(NSLocale.preferredLanguages())
         except ImportError:
-            pass
+            pass  # PyObjC Foundation is only present on macOS
     wanted.append(os.environ.get("LANG", ""))
     for tag in wanted:
         code = tag.replace("_", "-").split("-")[0].lower()

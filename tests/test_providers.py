@@ -1,4 +1,5 @@
 import asyncio
+from importlib import import_module
 import json
 
 import httpx
@@ -183,7 +184,7 @@ def test_registry_and_config(monkeypatch, tmp_path):
 
 
 def test_working_directory_config_cannot_reroute_keys_or_weaken_checks(monkeypatch, tmp_path, capsys):
-    import skyfall.config as config
+    config = import_module("skyfall.config")
 
     user = tmp_path / "user.toml"
     user.write_text('[base_urls]\nollama = "http://localhost:9999/v1"\n', encoding="utf-8")
@@ -214,7 +215,7 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
     # A cloned repo's skyfall.toml could otherwise send terminal-run voice
     # to DeepSeek (or the screen to another planner) while the user picked
     # someone else.
-    import skyfall.config as config
+    config = import_module("skyfall.config")
 
     monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
@@ -251,7 +252,7 @@ def test_working_folder_config_cannot_pick_where_voice_or_screen_go(tmp_path, mo
     ],
 )
 def test_working_folder_config_cannot_pick_where_frames_voice_or_logs_go(tmp_path, monkeypatch, capsys, key, value):
-    import skyfall.config as config
+    config = import_module("skyfall.config")
 
     monkeypatch.setattr(config, "CONFIG_PATHS", [config.CWD_CONFIG])
     monkeypatch.chdir(tmp_path)
@@ -274,7 +275,7 @@ def test_working_folder_config_cannot_pick_where_frames_voice_or_logs_go(tmp_pat
     ],
 )
 def test_working_folder_config_only_adds_capture_exclusions(tmp_path, monkeypatch, cwd_list, expected):
-    import skyfall.config as config
+    config = import_module("skyfall.config")
 
     user = tmp_path / "user.toml"
     user.write_text('exclude_bundle_ids = ["com.1password.app", "com.bank.app"]\n', encoding="utf-8")

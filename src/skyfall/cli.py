@@ -1600,7 +1600,7 @@ def exit_with_app(stdin=None) -> None:
             while stream.read(4096):
                 pass
         except (OSError, ValueError):
-            pass
+            pass  # stdin closed/invalidated when parent app exits; proceed to terminate below
         os.kill(os.getpid(), signal.SIGTERM)
 
     threading.Thread(target=watch, name="exit-with-app", daemon=True).start()

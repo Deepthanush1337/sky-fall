@@ -107,7 +107,7 @@ class UserInputMonitor:
                 try:
                     self.handle(kind, keycode, tagged)
                 except Exception:
-                    pass
+                    pass  # never break CoreGraphics event tap callback on monitor handle errors
             return event
 
         tap = Q.CGEventTapCreate(

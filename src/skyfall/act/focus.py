@@ -150,7 +150,9 @@ class WindowsFrontApp:
     def __init__(self, api=None):
         if api is None:
             import ctypes
-            from ctypes import wintypes
+            import ctypes.wintypes
+
+            wintypes = ctypes.wintypes
 
             api = ctypes.WinDLL("user32", use_last_error=True)
             api.GetForegroundWindow.restype = wintypes.HWND
@@ -162,7 +164,9 @@ class WindowsFrontApp:
 
     def _target(self, hwnd: int) -> int | None:
         import ctypes
-        from ctypes import wintypes
+        import ctypes.wintypes
+
+        wintypes = ctypes.wintypes
 
         owner = wintypes.DWORD()
         if not hwnd or not self.api.GetWindowThreadProcessId(hwnd, ctypes.byref(owner)) or not owner.value:

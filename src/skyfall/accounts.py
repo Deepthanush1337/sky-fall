@@ -154,7 +154,7 @@ def run_status(argv: list[str], env: dict[str, str], cwd: str, timeout: float = 
         try:
             p.communicate(timeout=1)
         except subprocess.TimeoutExpired:
-            pass
+            pass  # best-effort wait after terminating hung account CLI process
         return None
     return p.returncode, out[:LIMIT].decode("utf-8", "replace")
 

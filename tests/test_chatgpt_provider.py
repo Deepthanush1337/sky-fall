@@ -6,6 +6,7 @@ real child process speaking the app-server protocol over stdio).
 """
 
 import asyncio
+from importlib import import_module
 import json
 import os
 import stat
@@ -161,7 +162,7 @@ def test_relative_empty_and_current_folder_path_entries_never_run(tmp_path, monk
 
 
 def test_a_cloned_repo_config_cannot_choose_the_codex_binary(tmp_path, monkeypatch, capsys):
-    import skyfall.config as config
+    config = import_module("skyfall.config")
 
     planted = make_exe(tmp_path / "repo/tools/codex")
     monkeypatch.setattr(config, "CONFIG_PATHS", [tmp_path / "none.toml", config.CWD_CONFIG])
@@ -556,7 +557,7 @@ def test_a_cancelled_request_is_cancelled_at_every_loop_step():
                     await task
                     lost.append(step)
                 except asyncio.CancelledError:
-                    pass
+                    pass  # task cancelled cleanly without dropping request state
         finally:
             await client.close()
         return lost

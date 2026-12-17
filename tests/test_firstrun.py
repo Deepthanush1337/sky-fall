@@ -3,6 +3,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
+from importlib import import_module
 from io import BytesIO
 
 from PIL import Image
@@ -343,7 +344,7 @@ def test_scripted_sink_refuses_each_line_outside_dry_run():
 def test_serve_explains_a_busy_port_on_any_platform(monkeypatch, capsys):
     import errno
 
-    import skyfall.server as server
+    server = import_module("skyfall.server")
 
     async def busy(*args, **kwargs):
         raise OSError(errno.EADDRINUSE, "address already in use")

@@ -6,6 +6,7 @@ connection fails the test (`offline`)."""
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 import json
 import socket
 import threading
@@ -515,7 +516,7 @@ def test_ollama_thinking_off_wins_over_reasoning_effort():
 
 
 def test_a_cloned_repo_config_cannot_set_reasoning_effort(tmp_path, monkeypatch, capsys):
-    import skyfall.config as config
+    config = import_module("skyfall.config")
 
     repo = tmp_path / "repo"
     repo.mkdir()

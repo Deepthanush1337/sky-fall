@@ -72,7 +72,7 @@ def _safe_error_text(body: bytes, limit: int = 400) -> str:
         else:
             text = str(err)
     except (ValueError, AttributeError):
-        pass
+        pass  # non-JSON error body already keeps raw text from body fallback above
     # Scrub before cutting, so a key is never left half-visible at the limit.
     return redact_provider_text(text)[:limit]
 

@@ -1,6 +1,7 @@
 """End-to-end voice control with generated frames, speech and recorded input."""
 
 import asyncio
+from importlib import import_module
 from types import SimpleNamespace
 
 import pytest
@@ -66,7 +67,7 @@ def run(s, speech, phases, monitor=Monitor):
 
 
 def test_sequential_actions_go_through_real_brain_and_stop_locally(monkeypatch):
-    import skyfall.providers
+    providers = import_module("skyfall.providers")
     from test_voice_local import _fake_capture
 
     as_brain_host(monkeypatch, "windows")
@@ -75,7 +76,7 @@ def test_sequential_actions_go_through_real_brain_and_stop_locally(monkeypatch):
     s = approved(events.append)
     recorder = DryRunBackend()
     monkeypatch.setattr(backend, "live_backend", lambda: recorder)
-    monkeypatch.setattr(skyfall.providers, "get_provider", lambda *a: pytest.fail("local command sent to model"))
+    monkeypatch.setattr(providers, "get_provider", lambda *a: pytest.fail("local command sent to model"))
     monitor = Monitor(s.stop)
     run(s, Speech("Scroll down.", "Zoom in.", "Stop."), phases, lambda _: monitor)
     assert phases.count("Working") == 2, events

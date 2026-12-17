@@ -173,5 +173,5 @@ class Executor:
             try:
                 self.backend.post(ev)
             except Exception:
-                pass
+                pass  # best-effort key/button release during stop cleanup
         return evs

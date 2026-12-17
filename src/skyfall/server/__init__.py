@@ -161,7 +161,7 @@ class Hub:
         except (ValueError, TypeError, KeyError, IndexError, RecursionError, TimeoutError):
             await ws.close(1008, "invalid session.create or missing consent")
         except ConnectionClosed:
-            pass
+            pass  # client closed websocket cleanly or dropped mid-session
         finally:
             self.sessions.discard(s)
             await s.close()

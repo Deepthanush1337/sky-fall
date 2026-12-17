@@ -317,7 +317,7 @@ class GeminiLiveSession:
             try:
                 await cm.__aexit__(None, None, None)
             except Exception:
-                pass
+                pass  # best-effort websocket close on Gemini Live teardown
 
     async def reconnect(self, timing: StreamTiming | None = None) -> bool:
         """Reconnect using the latest valid session resumption handle."""
@@ -383,7 +383,7 @@ class GeminiLiveSession:
             try:
                 await cm.__aexit__(None, None, None)
             except Exception:
-                pass
+                pass  # best-effort context cleanup during Gemini Live socket rotation
         self.state.reconnect_count += 1
         self.state.go_away_received = False
         try:
@@ -476,7 +476,7 @@ class GeminiLiveSession:
                     # interrupts any in-flight model generation.
                     await self._send_json({"clientContent": {"turns": [], "turnComplete": False}})
             except Exception:
-                pass
+                pass  # ignore transient send failure when interrupting in-flight turn
 
     def reset_cancel(self) -> None:
         self._cancel_event.clear()
@@ -527,7 +527,7 @@ class GeminiLiveSession:
                     try:
                         await task
                     except BaseException:
-                        pass
+                        pass  # ignore cancelled/errored background wait task during receive/teardown
                 if not done:
                     raise ProviderError("Gemini Live receive timed out")
                 if cancel_task in done and self._cancel_event.is_set():
@@ -743,7 +743,7 @@ class GeminiLiveProvider:
                 try:
                     await frame_task
                 except BaseException:
-                    pass
+                    pass  # ignore cancelled/errored frame task during session teardown
             self._active_session = None
             await session.close()
 

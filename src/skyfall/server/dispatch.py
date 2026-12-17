@@ -136,10 +136,10 @@ class WireGate(SafetyGate):
             confirmations=getattr(session, "confirmations", True),
             platform=getattr(session, "platform", None),
             fast_path=cfg.risk_fast_path,
+            line=session.typed_line,
         )
 
         self.held = session.held
-        self.line = session.typed_line
 
     def reported_held(self) -> set[str]:
         """Keys the client says are down (client.state `held`), named as the

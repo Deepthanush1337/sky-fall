@@ -967,7 +967,7 @@ class Brain:
                 async with asyncio.timeout(1):
                     await self._release_after_stalled_move()
             except BaseException:
-                pass
+                pass  # best-effort stalled move release during teardown/cancellation
 
     async def _release_after_stalled_move(self) -> None:
         """Send `release mouse` without waiting for it to run. Commands run
@@ -1901,7 +1901,7 @@ class Brain:
                 try:
                     await aclose()
                 except Exception:
-                    pass
+                    pass  # best-effort provider stream close during abort/teardown
         pt = getattr(self.provider, "timing", None)
         ttft = None
         if pt is not None and pt.first_token_at is not None:

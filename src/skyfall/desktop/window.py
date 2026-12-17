@@ -614,7 +614,7 @@ class Workspace(Floating):
                     i - 1, f"{int(screen.width_pt)} × {int(screen.height_pt)}", Qt.ItemDataRole.ToolTipRole
                 )
         except Exception:
-            pass
+            pass  # display enumeration may fail transiently on headless/locked desktops; fallback below handles empty list
         if not self.display.count():
             self.display.addItem("No displays")
         elif had_selection:

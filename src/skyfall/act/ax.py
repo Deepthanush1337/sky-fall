@@ -58,7 +58,7 @@ def _describe(AS, elem) -> AXElement:
             if ok:
                 out.w, out.h = float(s.width), float(s.height)
     except Exception:
-        pass
+        pass  # partial AX geometry stays None when AXValue conversion fails
     return out
 
 

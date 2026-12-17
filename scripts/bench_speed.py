@@ -617,7 +617,7 @@ async def _run_all(args) -> dict:
 
         dispatch.SCRIPTED_VENDORS.clear()  # this process drives only the simulated fixture
     except (ImportError, AttributeError):
-        pass
+        pass  # desktop/scripted registry may be absent in minimal installs
     rng = random.Random(args.seed)
     stt_holder: dict = {}
     session_mod.make_stt = lambda spec, cfg: stt_holder["stt"]  # the stand-in, for this process only

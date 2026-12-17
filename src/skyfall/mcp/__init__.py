@@ -86,7 +86,7 @@ class Bridge:
                 reader, writer = await asyncio.open_unix_connection(path, limit=16 << 20)
                 conn = reader, writer, None
             except (FileNotFoundError, ConnectionRefusedError):
-                pass
+                pass  # no running local brain socket; fall back to isolated dry-run session below
         if conn is not None:
             reader, writer, token = conn
             request = dict(op=op, **args)

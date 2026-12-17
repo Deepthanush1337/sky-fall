@@ -329,7 +329,7 @@ class LiveAgent:
         try:
             self.audio_q.put_nowait(pcm)
         except asyncio.QueueFull:
-            pass
+            pass  # drop excess live audio frames rather than blocking audio callback
 
     # ------------------------------------------------------------------- pumps
     async def _audio(self) -> None:

@@ -20,7 +20,6 @@ import pytest
 from jsonschema import Draft202012Validator
 from PIL import Image
 
-import skyfall
 from skyfall.config import Config
 from skyfall.server import session as session_mod
 from skyfall.server.session import HEADER, MODES, Session
@@ -40,7 +39,7 @@ ROOT = repo_root()
 SPEC = json.loads((ROOT / SPEC_NAME).read_text(encoding="utf-8"))
 DEFS = SPEC["$defs"]
 VALIDATOR = Draft202012Validator(SPEC)
-PKG = Path(skyfall.__file__).resolve().parent
+PKG = Path(session_mod.__file__).resolve().parents[1]
 
 
 def events(direction: str) -> dict[str, str]:
@@ -318,6 +317,7 @@ def swift_source() -> str:
         if (ROOT / rel).is_file():
             return (ROOT / rel).read_text(encoding="utf-8")
     pytest.skip("Swift client not in this checkout")
+    return ""
 
 
 def swift_event_names(src: str) -> dict[str, set[str]]:

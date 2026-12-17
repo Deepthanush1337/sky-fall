@@ -6,6 +6,7 @@ OpenAI-compatible Whisper server on 127.0.0.1. No model, no microphone.
 """
 
 import asyncio
+from importlib import import_module
 import io
 import json
 import shutil
@@ -435,7 +436,7 @@ def test_doctor_says_whether_the_local_server_answers(offline, whisper):
 
 
 def test_doctor_prints_the_voice_line(offline, whisper, capsys, monkeypatch):
-    import skyfall.cli as cli
+    cli = import_module("skyfall.cli")
 
     monkeypatch.setattr(cli, "_perm_checks", lambda: [])
     monkeypatch.setattr(cli, "app_selection", lambda: (None, None))

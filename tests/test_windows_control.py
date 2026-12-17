@@ -7,9 +7,10 @@ tested on every platform; the end-to-end serve test runs only on Windows.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
+from importlib import import_module
 import json
 import sys
-from contextlib import asynccontextmanager
 
 import pytest
 
@@ -68,7 +69,7 @@ def test_bridge_reads_the_endpoint_or_falls_back(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-only end to end")
 def test_windows_serve_and_bridge_end_to_end(monkeypatch, tmp_path):
-    import skyfall.mcp as mcp
+    mcp = import_module("skyfall.mcp")
 
     async def run():
         ready = asyncio.get_running_loop().create_future()

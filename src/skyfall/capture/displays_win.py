@@ -9,11 +9,13 @@ capture rectangles.
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes
 import re
-from ctypes import wintypes
 
 from .._win32 import ensure_dpi_aware
 from ..types import DisplayGeometry
+
+wintypes = ctypes.wintypes
 
 MONITORINFOF_PRIMARY = 1
 

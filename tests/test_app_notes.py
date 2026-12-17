@@ -2,6 +2,7 @@
 that app, stay capped, can be turned off, and never weaken safety."""
 
 import asyncio
+from importlib import import_module
 import json
 import sys
 
@@ -306,7 +307,7 @@ def test_cli_json_for_the_app(cli):
 
 
 def test_a_working_folder_config_cannot_turn_notes_back_on(tmp_path, monkeypatch, capsys):
-    import skyfall.config as config
+    config = import_module("skyfall.config")
 
     user = tmp_path / "user.toml"
     user.write_text("app_notes = false\n", encoding="utf-8")
@@ -403,7 +404,7 @@ def test_cli_json_says_plainly_when_the_config_is_broken(tmp_path, capsys):
 
 
 def test_cli_hints_when_macos_shows_the_app_under_another_name(cli, monkeypatch):
-    import skyfall.cli as cli_module
+    cli_module = import_module("skyfall.cli")
 
     monkeypatch.setattr(cli_module, "_running_apps", lambda: [("Mail.app", "Courrier"), ("Safari.app", "Safari")])
     code, out, err = cli("add", "Mail", MAIL_NOTE)
@@ -450,7 +451,7 @@ class FakeMsvcrt:
 
 
 def test_parallel_writers_on_windows_wait_for_the_lock(tmp_path, monkeypatch):
-    import skyfall.app_notes as module
+    module = import_module("skyfall.app_notes")
     from concurrent.futures import ThreadPoolExecutor
 
     fake = FakeMsvcrt()
@@ -471,7 +472,7 @@ def test_parallel_writers_on_windows_wait_for_the_lock(tmp_path, monkeypatch):
 
 
 def test_a_windows_lock_held_too_long_is_a_plain_error(tmp_path, monkeypatch):
-    import skyfall.app_notes as module
+    module = import_module("skyfall.app_notes")
 
     fake = FakeMsvcrt()
     fake.owner = -1  # another program holds it and never lets go
@@ -490,7 +491,7 @@ def _sharing_error(code):
 
 @pytest.mark.parametrize("code", [5, 32])
 def test_a_notes_file_another_program_has_open_is_replaced_after_a_retry(tmp_path, monkeypatch, code):
-    import skyfall.app_notes as module
+    module = import_module("skyfall.app_notes")
 
     real, failures = module.os.replace, [_sharing_error(code), _sharing_error(code)]
 
@@ -507,7 +508,7 @@ def test_a_notes_file_another_program_has_open_is_replaced_after_a_retry(tmp_pat
 
 
 def test_other_permission_errors_are_not_retried(tmp_path, monkeypatch):
-    import skyfall.app_notes as module
+    module = import_module("skyfall.app_notes")
 
     calls = []
 

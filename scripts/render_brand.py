@@ -90,6 +90,10 @@ def export():
     (ROOT / "app/Resources/AppIcon.icns").write_bytes(b"icns" + struct.pack(">I", 8 + len(data)) + data)
 
 
-if __name__ == "__main__":
-    app = QGuiApplication([])
+def main() -> None:
+    _app = QGuiApplication([])
     export()
+
+
+if __name__ == "__main__":
+    main()

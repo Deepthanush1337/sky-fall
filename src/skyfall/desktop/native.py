@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import ctypes.wintypes
 import json
 import os
 from pathlib import Path
@@ -170,7 +171,7 @@ class Surface:
 
 
 def process_path(pid):
-    from ctypes import wintypes as t
+    t = ctypes.wintypes
 
     api = ctypes.WinDLL("kernel32", use_last_error=True)
     api.OpenProcess.restype = t.HANDLE
@@ -194,7 +195,7 @@ def foreground():
 
 def editor_text(token):
     """Read only a focused Notepad editor. A missing or ambiguous control is unknown."""
-    from ctypes import wintypes as t
+    t = ctypes.wintypes
     import win32gui
     import win32process
 
@@ -275,7 +276,7 @@ async def launch(name, stop):
 
 def focused_control(token):
     """Return the focus handle and screen-space caret (or control) bounds, never its text."""
-    from ctypes import wintypes as t
+    t = ctypes.wintypes
     import win32gui
     import win32process
 

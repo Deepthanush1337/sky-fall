@@ -433,7 +433,7 @@ def _kill_leftovers() -> None:
         try:
             os.kill(pid, 15)
         except OSError:
-            pass
+            pass  # best-effort process cleanup on interpreter exit
 
 
 class ProcessTransport(Transport):
@@ -510,7 +510,7 @@ class ProcessTransport(Transport):
                     p.kill()
                     await p.wait()
                 except ProcessLookupError:
-                    pass
+                    pass  # child already exited before kill() completed
         _LIVE_PIDS.discard(p.pid)
         if self._err_task:
             self._err_task.cancel()
@@ -560,7 +560,7 @@ class CodexClient:
                     if fut and not fut.done():
                         fut.set_result(msg)
         except ProviderError:
-            pass
+            pass  # reader stops cleanly when Codex CLI closes stdio transport
         finally:
             self.closed = True
             gone = ProviderError(
@@ -603,7 +603,7 @@ class CodexClient:
         try:
             await self.t.send(body)
         except ProviderError:
-            pass
+            pass  # ignore write failures when replying after Codex transport closed
 
     def subscribe(self, thread_id: str) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue()

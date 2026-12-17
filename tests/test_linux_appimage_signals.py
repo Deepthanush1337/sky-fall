@@ -77,7 +77,7 @@ def test_apprun_stops_its_children_on_signal(appdir, signum, startup):
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
-            pass
+            pass  # child already exited before cleanup killpg
         process.wait(timeout=5)
 
 

@@ -234,7 +234,7 @@ class OpenAIRealtimeBackend:
             try:
                 await cm.__aexit__(None, None, None)
             except Exception:
-                pass
+                pass  # best-effort websocket context close during reconnect/teardown
 
 
 def create(model: str, config, **kw) -> OpenAIRealtimeBackend:

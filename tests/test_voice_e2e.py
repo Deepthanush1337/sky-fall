@@ -157,7 +157,7 @@ class Client:
                 "computer.command.results", results=[dict(cmd_id=c["cmd_id"], at=1, ok=True, error="") for c in cmds]
             )
         except ConnectionClosed:
-            pass
+            pass  # client closed websocket while awaiting command ack
 
     async def speak(self, name):
         from skyfall.server.session import HEADER
