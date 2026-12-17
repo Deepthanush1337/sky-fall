@@ -82,6 +82,7 @@ class DesktopClient:
         self.mutations = 0
         self.verified = False
         self.asked = False
+        self.last_said = ""
         self.seen = False
         self.working = False
         self.events = 0
@@ -580,6 +581,7 @@ class DesktopClient:
                 raise RuntimeError(d["message"])
             elif kind == "say":
                 self.asked = True
+                self.last_said = d["text"]
                 s("say: " + d["text"])
             elif kind == "task.updated" and d.get("origin") == "user":
                 self.seen = True
@@ -604,7 +606,7 @@ class DesktopClient:
                     status = "asked"
                 else:
                     status = "done" if self.verified else "issued"
-                s.result = SimpleNamespace(status=status)
+                s.result = SimpleNamespace(status=status, summary=self.last_said if status == "asked" else "")
                 s("result: " + status + (" (input sent, outcome unverified)" if status == "issued" else ""))
                 return 0
         return 1

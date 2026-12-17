@@ -501,9 +501,9 @@ class Workspace(Floating):
             "Safety classifier: 'local' checks keywords blindly; 'structured', 'openai', or 'gemini-decision' inspect the screenshot."
         )
         self.confirm_box = QCheckBox("Confirm risky steps")
-        self.confirm_box.setChecked(True)
+        self.confirm_box.setChecked(False)
         self.confirm_box.setToolTip(
-            "Ask Cancel/Now before sending, deleting, paying, passwords, or unknown clicks in send/delete/pay tasks under local safety."
+            "Ask Cancel/Now before sending, deleting, paying, passwords, or unknown clicks under local safety."
         )
         self.endpoint = QLineEdit()
         self.endpoint.setPlaceholderText("OpenAI compatible endpoint URL")
@@ -1147,13 +1147,19 @@ class Workspace(Floating):
         self.submit(handsfree=True)
 
     async def request_approval(self, text):
-        request = Approval(text)
+        session = self.session
+        prompt_text = f"{text}\nSay yes to allow or cancel to stop." if getattr(session, "voice_stop", False) else text
+        request = Approval(prompt_text)
+        if session is not None:
+            session.resolve_approval = request.decide
         self.worker.approval.emit(request)
         try:
-            while not request.ready.is_set() and not self.session.stop.stopped:
+            while not request.ready.is_set() and not session.stop.stopped:
                 await asyncio.sleep(0.05)
-            return request.allow and not self.session.stop.stopped
+            return request.allow and not session.stop.stopped
         finally:
+            if session is not None and getattr(session, "resolve_approval", None) == request.decide:
+                session.resolve_approval = None
             request.decide(False)
 
     def submit(self, *, handsfree=False, recipe=None, controls=None):
@@ -1213,14 +1219,13 @@ class Workspace(Floating):
                 session.select_screen(screen)
                 if session.live and not confirmations:
                     detail = (
-                        "Drive can move the pointer and type without per-click confirmations "
+                        "Drive controls the pointer and keyboard directly without per-click confirmations "
                         "(close shortcuts and blocked commands still ask or stop). Press Esc twice to stop."
                     )
                 elif session.live and decider == "local":
                     detail = (
                         "Drive can move the pointer and type. Press Esc twice to stop. Under local safety, "
-                        "unknown pixel clicks in send/reply/delete/pay tasks also ask Cancel / Now "
-                        "(uncheck Confirm risky steps or choose structured in Controls to avoid per-click prompts)."
+                        "unknown pixel clicks in send/reply/delete/pay tasks ask Cancel / Now while Confirm risky steps is checked."
                     )
                 else:
                     detail = (
@@ -1248,8 +1253,13 @@ class Workspace(Floating):
                     detail = (
                         f"Requests and full screen images can go to {session.destination} ({session.cfg.provider}). "
                         "Speech is transcribed locally. Nearby voices can trigger actions. "
-                        "Say stop, pause, or change task to followed by a new request. Say resume to continue. After input, give a new request before resuming. Sessions last up to 10 minutes with a 60-second idle limit. "
-                        "Press Esc twice or click Stop at any time. Protected steps stop the session."
+                        + (
+                            "Acts directly without per-click prompts; close shortcuts can be answered aloud with yes or cancel. "
+                            if not confirmations
+                            else "Confirm risky steps is on; answer Cancel / Now prompts by voice with yes or cancel. "
+                        )
+                        + "Say stop, pause, or change task to followed by a new request. Say resume to continue. Sessions last up to 10 minutes with a 60-second idle limit. "
+                        "Press Esc twice or click Stop at any time."
                     )
                 if recipe:
                     box.setWindowTitle("Local routine")

@@ -256,3 +256,119 @@ def test_voice_stop_while_working(monkeypatch):
     run(session, Interrupt("Open the calendar", "Stop."), [])
     assert seen == ["Open the calendar"]
     assert session.stop.reason == "Voice Drive ended by voice."
+
+
+def test_pause_discards_active_plan_and_requires_explicit_resume(monkeypatch):
+    s = approved()
+    s.voice_stop = True
+    seen = []
+    phases = []
+
+    async def running():
+        seen.append(s.task)
+        if len(seen) == 1:
+            s.input_started = True
+            await asyncio.Event().wait()
+        s.stop.trigger("finished")
+        return 1
+
+    class Interrupt(Speech):
+        async def transcribe(self, data, rate):
+            return next(self.requests)
+
+    monkeypatch.setattr(s, "run", running)
+    run(
+        s, Interrupt("Find books", "Pause", "Resume", "Ignore me", "Change task to find maps", "Resume", "Stop"), phases
+    )
+    assert seen == ["Find books", "find maps"]
+    assert any(p.startswith("Paused") for p in phases)
+
+
+def test_voice_drive_resolves_approval_prompt_by_voice(monkeypatch):
+    assert hf.approval_choice("Yes.") is True
+    assert hf.approval_choice("Allow") is True
+    assert hf.approval_choice("now") is True
+    assert hf.approval_choice("Cancel") is False
+    assert hf.approval_choice("No.") is False
+    assert hf.approval_choice("scroll down") is None
+
+    s = approved()
+    s.voice_stop = True
+    decisions = []
+
+    class ContinuousSpeech(Speech):
+        async def source(self, rate):
+            assert not self.open
+            self.open = True
+            try:
+                while not s.stop.stopped:
+                    for chunk in [SILENCE] * 8 + [VOICE] * 14 + [SILENCE] * 29:
+                        yield chunk, rate
+                    await asyncio.sleep(0.01)
+            finally:
+                self.open = False
+
+        async def transcribe(self, data, rate):
+            return next(self.requests)
+
+    async def ask_twice():
+        for _ in range(2):
+            done = asyncio.Event()
+            chosen = []
+
+            def decide(ok, done=done, chosen=chosen):
+                chosen.append(ok)
+                done.set()
+
+            s.resolve_approval = decide
+            try:
+                async with asyncio.timeout(2):
+                    await done.wait()
+            finally:
+                s.resolve_approval = None
+            decisions.append(chosen[0])
+        s.result = SimpleNamespace(status="done")
+        return 0
+
+    monkeypatch.setattr(s, "run", ask_twice)
+    run(s, ContinuousSpeech("Close window", "Scroll past", "Yes", "Cancel", "Stop"), [])
+    assert decisions == [True, False]
+    assert s.stop.reason == "Voice Drive ended by voice."
+
+
+def test_voice_drive_continues_after_asked_question(monkeypatch):
+    s = approved()
+    s.voice_stop = True
+    tasks = []
+    phases = []
+
+    class ContinuousSpeech(Speech):
+        async def source(self, rate):
+            assert not self.open
+            self.open = True
+            try:
+                while not s.stop.stopped:
+                    for chunk in [SILENCE] * 8 + [VOICE] * 14 + [SILENCE] * 29:
+                        yield chunk, rate
+                        await asyncio.sleep(0)
+            finally:
+                self.open = False
+
+        async def transcribe(self, data, rate):
+            return next(self.requests)
+
+    async def ask_then_finish():
+        tasks.append(s.task)
+        if len(tasks) == 1:
+            s.result = SimpleNamespace(status="asked", summary="Work or Personal?")
+        else:
+            s.result = SimpleNamespace(status="done")
+        return 0
+
+    monkeypatch.setattr(s, "run", ask_then_finish)
+    run(s, ContinuousSpeech("Send email", "Work", "Stop"), phases)
+    assert tasks == [
+        "Send email",
+        "Send email\nQuestion asked: Work or Personal?\nUser answer: Work",
+    ]
+    assert "Answer question" in phases

@@ -111,8 +111,21 @@ def stop_command(text):
     return is_stop(text) or text.casefold().strip(" .!?") in {"stop listening", "end voice drive", "stop voice drive"}
 
 
+_ALLOW_WORDS = {"allow", "yes", "yeah", "yep", "confirm", "now", "approve", "proceed", "ok", "okay", "continue"}
+_CANCEL_WORDS = {"cancel", "no", "nope", "deny", "reject", "abort", "dont", "don't"}
+
+
+def approval_choice(text):
+    words = text.casefold().strip(" .!?,")
+    if words in _ALLOW_WORDS:
+        return True
+    if words in _CANCEL_WORDS:
+        return False
+    return None
+
+
 async def drive(session: Session, phase, *, sources=None, transcriber=None, monitor_factory=None):
-    """Run one task at a time. Only stop can interrupt an active task by voice."""
+    """Run one task at a time. Pause cancels the active plan. Resume requires a fresh screen."""
     if not session.live or session.demo or session.screen is None:
         raise ValueError("Voice Drive requires an approved model and display.")
     stop = session.stop
@@ -124,10 +137,22 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
         if monitor.error:
             raise RuntimeError(f"Voice Drive needs the emergency stop. {monitor.error}")
         speech = transcriber or local_speech.LocalTranscription(session.voice_model, session.cfg.stt_language)
-        pipeline = VoicePipeline(speech, LocalDecider(), act_threshold=0.5) if transcriber is None else None
+        # Whisper decodes a full audio window even for partial previews.
+        # A cancelled worker still holds the model lock and delays the final command.
+        pipeline = None
+        if transcriber is None and not session.voice_model.startswith("whisper:"):
+            pipeline = VoicePipeline(speech, LocalDecider(), act_threshold=0.5)
+        pending_question = ""
+        last_task = ""
         async with limit:
+            if transcriber is None and session.voice_model.startswith("whisper:"):
+                phase("Loading speech model")
+                await speech.warm()
             while not stop.stopped:
-                pcm = await listen(stop, sources or mic_chunks, phase, pipeline)
+                listen_phase = (
+                    (lambda p: phase("Answer question" if p == "Listening" else p)) if pending_question else phase
+                )
+                pcm = await listen(stop, sources or mic_chunks, listen_phase, pipeline)
                 if not pcm or stop.stopped:
                     break
                 phase("Transcribing")
@@ -140,12 +165,17 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
                 if stop_command(text):
                     stop.trigger("Voice Drive ended by voice.")
                     break
-                session.task = text
+                if pending_question:
+                    session.task = f"{last_task}\nQuestion asked: {pending_question}\nUser answer: {text}"
+                    pending_question = ""
+                else:
+                    session.task = text
+                    last_task = text
                 session.result = None
                 session("voice request: " + text)
                 phase("Working")
                 if session.voice_stop:
-                    code = await run_with_stop(session, speech, sources or mic_chunks)
+                    code = await run_with_stop(session, speech, sources or mic_chunks, phase)
                 else:
                     code = await session.run()
                 if (
@@ -157,8 +187,7 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
                     stop.trigger("Task interrupted. Check the activity before starting again.")
                     break
                 if session.result.status == "asked":
-                    stop.trigger("Skyfall needs your input. See the question below.")
-                    break
+                    pending_question = getattr(session.result, "summary", "") or "Please clarify"
     except TimeoutError:
         if not limit.expired():
             raise
@@ -168,8 +197,20 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
         session.voice_monitor = None
 
 
-async def run_with_stop(session, speech, sources):
-    """Listen locally during execution. No utterance here can start another task."""
+def steering(text):
+    words = text.casefold().strip(" .!?")
+    if words in {"pause", "pause task", "skyfall pause", "wait", "hold on"}:
+        return "pause", ""
+    if words in {"resume", "resume task", "skyfall resume"}:
+        return "resume", ""
+    match = re.fullmatch(r"(?:skyfall )?change task to[,:]?\s+(.+)", text.strip(), re.IGNORECASE)
+    if match:
+        return "replace", match[1].strip()
+    return "", ""
+
+
+async def run_with_stop(session, speech, sources, phase=lambda _: None):
+    """Cancel the old plan before listening for a separate resume command."""
     stop = session.stop
 
     async def watch():
@@ -184,15 +225,55 @@ async def run_with_stop(session, speech, sources):
                     for event in vad.feed(pcm, emit_speech=False):
                         if event.kind == "end":
                             text = command(await transcribe(speech, event.pcm, RATE))
+                            resolver = getattr(session, "resolve_approval", None)
+                            choice = approval_choice(text)
+                            if resolver is not None and choice is not None:
+                                resolver(choice)
+                                continue
                             if stop_command(text):
                                 stop.trigger("Voice Drive ended by voice.")
-                                return
+                                return None
+                            action, replacement = steering(text)
+                            if action in {"pause", "replace"}:
+                                return replacement
         except Exception:
             stop.trigger("Voice stop unavailable. Check your microphone.")
 
-    listener = asyncio.create_task(watch())
-    try:
-        return await session.run()
-    finally:
-        listener.cancel()
-        await asyncio.gather(listener, return_exceptions=True)
+    while not stop.stopped:
+        session.input_started = False
+        listener = asyncio.create_task(watch())
+        work = asyncio.create_task(session.run())
+        try:
+            await asyncio.wait((listener, work), return_when=asyncio.FIRST_COMPLETED)
+            if work.done():
+                return work.result()
+            replacement = listener.result()
+        finally:
+            listener.cancel()
+            work.cancel()
+            await asyncio.gather(listener, work, return_exceptions=True)
+        if replacement is None or stop.stopped:
+            return 1
+        # A partially executed task must never be silently replayed from step one.
+        while not stop.stopped:
+            status = (
+                "Paused · say resume" if replacement or not session.input_started else "Paused · say change task to…"
+            )
+            phase(status)
+            pcm = await listen(stop, sources, lambda _: None)
+            if not pcm or stop.stopped:
+                return 1
+            text = command(await transcribe(speech, pcm, RATE))
+            if stop_command(text):
+                stop.trigger("Voice Drive ended by voice.")
+                return 1
+            action, value = steering(text)
+            if action == "replace":
+                replacement = value
+            elif action == "resume" and (replacement or not session.input_started):
+                session.task = replacement or session.task
+                session.result = None
+                session("voice request: " + session.task)
+                phase("Working")
+                break
+    return 1

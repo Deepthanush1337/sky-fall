@@ -220,12 +220,12 @@ def test_workspace_navigation_and_run(monkeypatch):
     widget.review_box.setChecked(True)
     assert widget.current_config().review_clicks
     widget.review_box.setChecked(False)
-    assert widget.confirm_box.isChecked()
+    assert not widget.confirm_box.isChecked()
     with monkeypatch.context() as cfg_ctx:
-        cfg_ctx.setattr(window, "load_config", lambda: replace(Config(), confirmations=False))
-        strict_bar = window.Workspace()
-        assert strict_bar.confirm_box.isChecked()
-        strict_bar.close()
+        cfg_ctx.setattr(window, "load_config", lambda: replace(Config(), confirmations=True))
+        drive_bar = window.Workspace()
+        assert not drive_bar.confirm_box.isChecked()
+        drive_bar.close()
     widget.provider.setCurrentIndex(0)
     widget.fold()
     assert widget.spec() == DEMO
@@ -283,7 +283,7 @@ def test_workspace_navigation_and_run(monkeypatch):
         wait()
         assert widget.state.text() == "Stopped" and not widget.indicator.isVisible()
         assert widget.mode.currentIndex() == 0
-    # Check that unchecking confirm_box in Controls reaches Session.cfg.confirmations.
+    # Default Drive skips per-click prompts (False); opting into confirm_box sends confirmations=True.
     seen_confirmations = []
 
     async def capture_drive_session(session):
@@ -300,12 +300,16 @@ def test_workspace_navigation_and_run(monkeypatch):
         drive_ctx.setattr(Session, "run", capture_drive_session)
         widget.provider.setCurrentText("Ollama")
         widget.mode.setCurrentIndex(1)
-        widget.confirm_box.setChecked(False)
         widget.submit()
         app.processEvents()
         wait()
-    assert seen_confirmations == [False]
-    widget.confirm_box.setChecked(True)
+        widget.mode.setCurrentIndex(1)
+        widget.confirm_box.setChecked(True)
+        widget.submit()
+        app.processEvents()
+        wait()
+    assert seen_confirmations == [False, True]
+    widget.confirm_box.setChecked(False)
     widget.nav[2].click()
     monkeypatch.setattr(window.local_speech, "problem", lambda spec: None)
     monkeypatch.setattr(window, "find_spec", lambda _: True)
