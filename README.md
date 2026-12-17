@@ -364,6 +364,8 @@ The desktop apps show the selected provider and capture scope. The CLI uses your
 
 To keep inference local, check that every enabled endpoint is on your computer, including custom base URLs. Choose a local vision server, `--decider local` and [local speech](#voice-that-stays-on-this-computer). Model downloads, update checks and websites opened by tasks can still use the network.
 
+**Skip saved history for one task.** Add `--no-history` to `skyfall run` to keep tasks and notes in memory and skip the JSONL log. The run cannot see previous tasks or change their status. This option also works with voice input. It leaves provider requests, terminal output and shell history unchanged. Do not combine it with `--runs-dir`.
+
 **Keep real run logs private.** Standalone `skyfall run` writes JSONL files in `runs/` by default. They can include task text, typed content and model replies. Use `skyfall replay runs/ --summary` to share timings without the raw log. CLI tasks can also persist in `~/.skyfall/tasks.sqlite`.
 
 ## Safety

@@ -2,13 +2,15 @@
 
 from contextlib import closing
 
+import pytest
+
 from skyfall import cli
 from skyfall.providers.fake import FakeProvider
 from skyfall.tasks import TaskStore
 from test_voice_local import _fake_capture
 
 
-def run_request(monkeypatch, tmp_path, title, script, *, max_turns=3):
+def run_request(monkeypatch, tmp_path, title, script, *, max_turns=3, flags=()):
     _fake_capture(monkeypatch)
     planner = script if isinstance(script, FakeProvider) else FakeProvider(script=script)
     monkeypatch.setattr("skyfall.providers.get_provider", lambda *_: planner)
@@ -20,7 +22,7 @@ def run_request(monkeypatch, tmp_path, title, script, *, max_turns=3):
         max_turns=max_turns,
     )
     monkeypatch.setattr(cli, "load_config", lambda *_: cfg)
-    assert cli.main(["run", "--text", title, "--no-tap"]) == 0
+    assert cli.main(["run", "--text", title, "--no-tap", *flags]) == 0
     return [call["messages"][-1].content for call in planner.calls]
 
 
@@ -100,3 +102,42 @@ def test_newly_active_task_gets_its_own_note(monkeypatch, tmp_path):
     with closing(TaskStore(tmp_path / "tasks.sqlite")) as store:
         assert store.active().title == "follow up"
         assert store.notes(1) == [] and store.notes(2) == ["review later"]
+
+
+def test_no_history_keeps_notes_for_one_run_only(monkeypatch, tmp_path, capsys):
+    prompts = run_request(
+        monkeypatch, tmp_path, "private task", ['note "one use"\n', 'done "ok"\n'], flags=["--no-history"]
+    )
+    assert "one use" in prompts[1]
+    assert not list(tmp_path.iterdir())
+    out = capsys.readouterr().out
+    assert "History off" in out and "log:" not in out
+
+
+def test_no_history_leaves_existing_tasks_and_logs_untouched(monkeypatch, tmp_path):
+    run_request(monkeypatch, tmp_path, "existing", 'note "old note"\n', max_turns=1)
+    before = {file: file.read_bytes() for file in tmp_path.rglob("*") if file.is_file()}
+    prompts = run_request(monkeypatch, tmp_path, "new task", 'done "ok"\n', flags=["--no-history"])
+    assert "existing" not in prompts[0] and "old note" not in prompts[0]
+    assert {file: file.read_bytes() for file in tmp_path.rglob("*") if file.is_file()} == before
+
+
+def test_no_history_conflicts_with_explicit_logging(tmp_path):
+    with pytest.raises(SystemExit) as error:
+        cli.main(["run", "--text", "hello", "--no-history", "--runs-dir", str(tmp_path)])
+    assert error.value.code == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_corrupt_history_is_reported_before_capture(monkeypatch, tmp_path, capsys):
+    _fake_capture(monkeypatch)
+    monkeypatch.setattr("skyfall.capture.capturer.Capturer.start", lambda *_: pytest.fail("started capture"))
+    cfg = cli.Config(provider="fake:scripted", decider="local", data_dir=str(tmp_path), runs_dir=str(tmp_path / "runs"))
+    monkeypatch.setattr(cli, "load_config", lambda *_: cfg)
+    path = tmp_path / "tasks.sqlite"
+    bad_data = b"broken sqlite file" * 50
+    path.write_bytes(bad_data)
+    assert cli.main(["run", "--text", "private task", "--no-tap"]) == 2
+    assert path.read_bytes() == bad_data
+    output = capsys.readouterr().out
+    assert "task history unavailable" in output and "--no-history" in output and "private task" not in output

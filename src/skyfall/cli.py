@@ -945,7 +945,7 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
     live = bool(args.live)
     clock = SessionClock()
     out = Printer(clock)
-    demo = args.cmd == "demo"
+    no_history = args.no_history if args.cmd == "run" else args.runs_dir is None
     sample = split_spec(cfg.provider) == ("fake", "demo")
     if sample:
         from dataclasses import replace
@@ -953,7 +953,7 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
         # A saved click reviewer must never receive the demo task or frame.
         cfg = replace(cfg, review_clicks=False, decider=cfg.decider if args.voice or args.voice_file else "local")
     try:
-        tele = Telemetry(cfg.runs_dir, clock, enabled=not demo or args.runs_dir is not None)
+        tele = Telemetry(cfg.runs_dir, clock, enabled=not no_history)
     except OSError as exc:
         out(f"cannot open run log in {cfg.runs_dir}: {exc.strerror}")
         return 2
@@ -961,6 +961,9 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
     resources.push_async_callback(aclose_all)
     mode = "LIVE" if live else "dry-run (nothing is injected)"
     out(f"skyfall {__version__} | mode={mode} | session {tele.session_id}")
+
+    if no_history and args.cmd == "run":
+        out("History off: no saved tasks or run log. Terminal output and provider requests are unchanged.")
 
     try:
         provider = get_provider(cfg.provider, cfg)
@@ -1004,6 +1007,17 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
     except Exception as exc:
         out(f"capture unavailable: {exc}")
         return 2
+    # Open storage before starting capture. A bad history file must not
+    # start a screen session or leave the user guessing how to recover.
+    import sqlite3
+
+    try:
+        path = ":memory:" if sample or no_history else Path(cfg.data_dir).expanduser() / "tasks.sqlite"
+        tasks = TaskStore(path, session=tele.session_id)
+    except (OSError, sqlite3.Error) as exc:
+        out(f"task history unavailable: {exc}. Check skyfall doctor or retry with --no-history.")
+        return 2
+    resources.callback(tasks.close)
     killswitch = KillSwitch()
     exec_backend = make_input_backend(live)
     executor = Executor(exec_backend, clock, killswitch, live=live)
@@ -1045,8 +1059,6 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
         fast_path=cfg.risk_fast_path,
     )
-    tasks = TaskStore(":memory:" if sample else Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
-    resources.callback(tasks.close)
     from .act.ax import element_chain
     from .act.focus import make_front_app
 
@@ -1595,7 +1607,11 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--yes-live", action="store_true", help="skip the interactive live-mode confirmation")
     r.add_argument("--max-turns", type=int, help="turn limit (default: 10 with --live, 6 in dry-run)")
     r.add_argument("--fps", type=float)
-    r.add_argument("--runs-dir")
+    history = r.add_mutually_exclusive_group()
+    history.add_argument("--runs-dir", help="directory for the JSONL run log")
+    history.add_argument(
+        "--no-history", action="store_true", help="keep tasks in memory and skip the run log for this session"
+    )
     r.add_argument("--no-tap", action="store_true", help="disable the input monitor (dry-run only)")
     r.add_argument(
         "--no-confirm", action="store_true", help="never ask before sending, deleting, paying or entering credentials"

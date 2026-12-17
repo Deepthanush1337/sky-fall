@@ -31,6 +31,6 @@ The Windows offline demo uses a generated frame. Preview, Background, Guide, and
 ## What you should know
 
 - Screenshots of your screen are sent to the model provider you choose, and to the decision provider for risk and verification checks. Use a local server (`ollama:`, `lmstudio:`) if that is not acceptable.
-- `runs/*.jsonl` contains the prompts, typed text and model output. Keep it private.
+- `runs/*.jsonl` contains the prompts, typed text and model output. Keep it private. For a standalone run, `skyfall run --no-history` disables the JSONL log and keeps the task database in memory. Your shell, terminal and model provider can still retain data.
 - On macOS, exclude apps from capture with `--exclude-app <bundle id>` (for example a password manager).
 - Grant Screen Recording, Accessibility and Input Monitoring only to the terminal you run it from.
