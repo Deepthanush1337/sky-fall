@@ -75,7 +75,7 @@ py -3.12 -m venv .venv
 
 After setup, double-click **`Skyfall.cmd`** to launch the floating bar (or install `.[desktop]` for text-only mode).
 
-The Windows desktop requires a matching build of `skyfall-surface.exe` to share a real display. Older helpers cannot provide full-screen password masking. The offline demo works without this helper.
+Choose **Try demo** to use the sample screen. To share a real display, [build the Windows capture helper](#build-the-windows-capture-helper) first.
 
 - **Floating bar & shortcuts:** Toggle visibility from anywhere with **Ctrl+Space** (fallback **Ctrl+Alt+Space**), or click the tray icon. Click the blue orb or mode chip to open **Controls**, **History**, **Voice setup**, and **Privacy**.
 - **Dictation & Voice Drive:** Press **Ctrl+D** or **Ctrl+M** to dictate a local draft (**Esc** discards; dictation never types into another app). Click **Voice Drive** or press **Ctrl+Shift+D** for hands-free spoken tasks with **Listening** / **Stop** controls; Voice Drive ends on `"stop"`, clicking **Stop**, **Ctrl+Space**, **Esc twice**, 1 minute of silence, or 10 minutes total.
@@ -95,6 +95,16 @@ The Windows desktop requires a matching build of `skyfall-surface.exe` to share 
 - **Single-app capture, Privacy Firewall & DPAPI routines:** Under **Share**, pick **Entire display** or a single running app powered by `skyfall-surface.exe` (`Windows.Graphics.Capture` + `IsPassword` UI Automation blackout before JPEG encoding). Use **Select area** to restrict full-screen sharing and clicks to a dragged screen rectangle (`Esc` cancels), and toggle **Local OCR labels**, **Visual landmarks**, or **Save check** in **Controls**. On full-display capture, an incomplete accessibility scan blacks out all visible windows of the affected process. Single-app capture still stops on inspection failure. Under **Privacy**, configure **never-share apps**, **pinned redact regions**, and **local secret-pattern masking** (`sk-`, `ghp_`, `AIza`, `bearer`, card numbers). Under **History**, use **Record routine** to teach deterministic workflows replayed offline via UI Automation (DPAPI-encrypted in `~/.skyfall/workspace.sqlite`).
 
 See [SECURITY.md](SECURITY.md), [clients/windows/README.md](clients/windows/README.md), and [docs/SMOKE_CHECKLIST.md](docs/SMOKE_CHECKLIST.md).
+
+#### Build the Windows capture helper
+
+Install [Rust for Windows](https://www.rust-lang.org/tools/install) with the MSVC toolchain and the Visual Studio **Desktop development with C++** workload, including a Windows SDK. Close Skyfall, then run this in PowerShell from the checkout you used for the Python install.
+
+```powershell
+cargo build --locked --release --manifest-path clients/Cargo.toml -p skyfall-windows --bin skyfall-surface
+```
+
+Restart **Skyfall.cmd**. The editable install finds `clients\target\release\skyfall-surface.exe` automatically with Cargo’s default target directory. Rebuild after updates. Older helpers lack full-screen password masking. If a stale copy is next to Python, in the installation’s `bin` folder or in `.tools`, it takes precedence over the Cargo build.
 
 ### macOS
 

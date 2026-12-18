@@ -3,7 +3,11 @@ main { padding:0 }
 .skip { position:absolute; padding:12px; background:var(--surface); transform:translateY(-120%) }
 .skip:focus { transform:none }
 .night {
-  background:#102555 url(assets/stars.svg) center top / 100% auto no-repeat, url(assets/horizon.svg) center bottom / 100% 100% no-repeat;
+  background-color:#102555;
+  background-image:url(assets/stars.svg),url(assets/horizon.svg);
+  background-position:center 76px,center bottom;
+  background-repeat:no-repeat;
+  background-size:100% auto,100% 100%;
   color:#fff;
 }
 header,footer .shell,.bar,.speech,.examples { display:flex; align-items:center }
@@ -12,6 +16,8 @@ header,footer .shell { justify-content:space-between; gap:1em; padding-block:24p
 header nav { gap:32px; align-items:center }
 header nav a { color:white; font-weight:600; padding:10px 0 }
 header a:hover, .source:hover { color:#cafaff; text-decoration:underline }
+.night a:focus-visible { outline:3px solid white; outline-offset:4px }
+.example button:focus-visible { outline:3px solid #102555; outline-offset:2px }
 header svg { vertical-align:middle }
 .intro,.workspace,.setup { display:grid; align-items:center; gap:7%; grid-template-columns:1.05fr 1fr }
 .intro { padding-block:clamp(68px,7vw,106px) clamp(140px,14vw,230px) }

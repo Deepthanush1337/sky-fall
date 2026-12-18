@@ -56,7 +56,7 @@
       <h2>Try it on a sample screen.</h2>
       <p>Open the Windows workspace and choose <strong>Try demo</strong>. The planner walks through a click and a line of text. Your desktop stays private.</p>
       <h3>Bring your own model</h3>
-      <p>Use a vision model in Ollama or LM Studio, or connect a cloud provider. Check the destination before sharing the selected display.</p>
+      <p>Use a vision model in Ollama or LM Studio, or connect a cloud provider. Even in Preview, a cloud model can receive screenshots and task text. Check the destination and any usage fees before sharing.</p>
       <h3>Keep a hand on the controls</h3>
       <p>Preview sends no input. Drive can move your pointer and type. Press <kbd>Esc</kbd> twice to stop it. You finish protected steps yourself.</p>
       <a href="what-leaves-your-computer/">See what each mode shares</a>
@@ -68,18 +68,29 @@
     <div class="shell setup">
       <div>
         <h2>Get Skyfall</h2>
-        <p>Install from source with Git and Python. Start with the free demo, then choose a model. Cloud providers may charge for usage.</p>
+        <p>Choose one setup below. Each starts with a fresh copy of the source. You’ll need Git and an internet connection for installation.</p>
         <a href="https://github.com/rushmanthnalluri/sky-fall/blob/main/CONTRIBUTING.md">Contribute on GitHub</a>
       </div>
       <div class="systems">
         <details open>
-          <summary>Windows</summary>
+          <summary>Offline demo on any platform</summary>
+          <p>Install <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>, then use PowerShell or a terminal. The demo runs on a generated screen without a model download, API key, microphone or display access.</p>
+          <pre><code>git clone https://github.com/rushmanthnalluri/sky-fall
+cd sky-fall
+uv venv --seed --python 3.12
+uv pip install -e .
+uv run --no-project skyfall demo</code></pre>
+          <p>Look for <code>click 640 360</code> and <code>result: done</code>. The commands are simulated. No task history or run log is saved.</p>
+        </details>
+        <details>
+          <summary>Windows desktop</summary>
           <p>Use PowerShell and Python 3.12. Run these commands once.</p>
           <pre><code>git clone https://github.com/rushmanthnalluri/sky-fall
 cd sky-fall
 py -3.12 -m venv .venv
 .\.venv\Scripts\python -m pip install -e ".[desktop,voice,local-stt]"
 .\.venv\Scripts\python -m skyfall desktop</code></pre>
+          <p>Choose <strong>Try demo</strong> for the sample screen. To share a real display, first <a href="https://github.com/rushmanthnalluri/sky-fall#build-the-windows-capture-helper">build the Windows capture helper</a>.</p>
           <p>Next time, open <strong>Skyfall.cmd</strong>. For local dictation, download Whisper Small from Voice setup.</p>
         </details>
         <details>

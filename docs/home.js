@@ -26,20 +26,31 @@ buttons.forEach((button, index) => {
   });
 });
 
-if (navigator.clipboard?.writeText) {
-  for (const block of document.querySelectorAll("pre")) {
-    const button = document.createElement("button");
-    button.className = "copy";
-    button.textContent = "Copy commands";
-    block.after(button);
-    button.addEventListener("click", async () => {
+for (const block of document.querySelectorAll(".install pre")) {
+  const button = document.createElement("button");
+  const canCopy = Boolean(navigator.clipboard?.writeText);
+  const label = canCopy ? "Copy commands" : "Select commands";
+  button.className = "copy";
+  button.type = "button";
+  button.textContent = label;
+  button.setAttribute("aria-live", "polite");
+  block.after(button);
+  let reset;
+  button.addEventListener("click", async () => {
+    if (canCopy) {
       try {
         await navigator.clipboard.writeText(block.textContent.trim());
         button.textContent = "Copied";
+        clearTimeout(reset);
+        reset = setTimeout(() => { button.textContent = label; }, 2400);
+        return;
       } catch {
-        button.textContent = "Select and copy the commands above";
+        // Clipboard access may be denied by the browser or site policy.
       }
-      setTimeout(() => { button.textContent = "Copy commands"; }, 2400);
-    });
-  }
+    }
+    window.getSelection().selectAllChildren(block);
+    button.textContent = "Commands selected. Use Copy.";
+    clearTimeout(reset);
+    reset = setTimeout(() => { button.textContent = label; }, 5000);
+  });
 }
