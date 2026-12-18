@@ -20,6 +20,7 @@ pub use skyfall_protocol as protocol;
 pub mod runner;
 pub mod safety;
 pub mod session;
+mod terminal;
 pub mod transport;
 
 pub use session::{Client, ClientConfig};

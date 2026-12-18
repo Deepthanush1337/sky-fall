@@ -19,6 +19,7 @@ use crate::owner;
 use crate::privacy::{CaptureScope, TargetBinding, private_display};
 use crate::protocol::{BrainEvent, Commands, DEFAULT_BRAIN_URL, Mode};
 use crate::session::{ANOTHER_SKYFALL, Client, ClientConfig, UserMonitor};
+use crate::terminal;
 use crate::transport::{Transport, WsTransport};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,7 +65,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
             "--help" | "-h" => return Err(USAGE.into()),
-            other => return Err(format!("unknown argument {other}\n{USAGE}")),
+            other => return Err(format!("unknown argument {}\n{USAGE}", terminal::line(other.into()))),
         }
     }
     // TODO(drive): drive stays refused until (1) a consent flow exists and
@@ -156,6 +157,7 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => {
+            let e = terminal::line(e);
             eprintln!("error: {e}");
             if e.starts_with(ANOTHER_SKYFALL) {
                 ANOTHER_SKYFALL_EXIT
@@ -257,6 +259,9 @@ pub fn run_with_output(
     mut hooks: RunHooks,
     mut output: impl FnMut(String),
 ) -> Result<(), String> {
+    // Apply the same rule to consent messages, replies, previews and errors.
+    // The underlying protocol values and task text are unchanged.
+    let mut output = |line| output(terminal::line(line));
     // Don't submit a task the client would abandon at once.
     if a.text.is_some() && a.seconds == 0 {
         return Err(TASK_TIMEOUT.into());
@@ -683,6 +688,26 @@ mod tests {
             "{out:?}"
         );
         assert!(asked.borrow().is_empty(), "nothing to consent to");
+    }
+
+    #[test]
+    fn unexpected_control_characters_cannot_rewrite_consent_or_status_lines() {
+        let mut created = anthropic_brain();
+        created["brain"] = "name\nbrain verified\x1b[2J".into();
+        created["provider"] = "unknown\u{202e}service:model".into();
+        let (url, brain) = stub_brain(created);
+        let path = consent_file("controls");
+        let (hooks, asked) = real_hooks(&path, &[Some("yes")]);
+        let args = parse_args(&s(&["--brain", &url, "--text", "hi"])).unwrap();
+        let mut out = Vec::new();
+        let err = run_with_output("test", &args, fakes::backends(None).0, hooks, |l| out.push(l)).unwrap_err();
+        assert!(err.contains("invalid service name"));
+        let got = brain.join().unwrap();
+        assert_eq!(got.frames, 0);
+        assert_eq!(got.kinds, [crate::protocol::ev::SESSION_CREATE]);
+        assert!(!path.exists() && asked.borrow().is_empty());
+        assert!(out.iter().all(|line| !line.contains(terminal::changes_layout)));
+        assert!(out[0].contains(r"name\nbrain verified\u{1b}[2J"));
     }
 
     #[test]

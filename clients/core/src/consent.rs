@@ -81,6 +81,13 @@ impl Gate {
     /// earlier run); an error, and no frame, otherwise. `output` gets the
     /// line that says which way it went.
     pub fn check(&mut self, recipients: &[String], output: &mut dyn FnMut(String)) -> Result<(), String> {
+        // Never ask for (or reuse) approval of a misleadingly rendered name.
+        if recipients
+            .iter()
+            .any(|name| name.trim().is_empty() || name.contains(crate::terminal::changes_layout))
+        {
+            return Err("no screen sent: invalid service name in the disclosure".into());
+        }
         let before = self.accepted();
         let new: Vec<&String> = recipients
             .iter()
