@@ -37,6 +37,20 @@ In the demo, look for `preview: click at (640, 360)` and `preview: type 18 chara
 
 Dry-run is the default. Guide refuses input and returns explanations in the terminal. Background requires a bound app. The headless binaries refuse Drive, which needs the app’s consent flow.
 
+## Manage screen-sharing consent
+
+Before the first real task the terminal asks you to approve the recipients. A new recipient triggers another prompt. Saved approvals are shared by the Rust clients under `~/.skyfall/client-consent.json`. A local-only approval still counts. These approvals cover recipients across tasks and capture scopes. Check `--private` and the selected mode for each run.
+
+| Command | Effect |
+|---|---|
+| `skyfall-linux --show-consent` | List saved recipients. The list can include private hostnames. |
+| `skyfall-linux --forget-consent` | Clear saved approvals. The next real task will prompt again. |
+| `skyfall-linux --consent-once --private Editor --text "Describe the toolbar"` | Ask for this task, ignoring prior approvals and leaving them unchanged. |
+
+The first two commands run offline and must be used alone. Substitute `skyfall-windows` or the AppImage filename as appropriate. Clearing consent does not stop an active task, clear history or change app settings.
+
+`--yes` accepts every recipient the service names and normally saves that decision. Combine it with `--consent-once` to accept only for this run. A real task can share screenshots in dry-run mode. Use `--fake` for simulated capture.
+
 ## Linux client
 
 ```

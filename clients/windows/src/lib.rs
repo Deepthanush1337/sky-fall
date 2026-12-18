@@ -31,7 +31,6 @@ pub mod winlist;
 #[cfg(windows)]
 pub mod win;
 
-use skyfall_client_core::consent::Gate;
 use skyfall_client_core::fakes;
 use skyfall_client_core::runner::{self, Args, FAKE_TARGET, RunHooks};
 
@@ -145,7 +144,7 @@ fn real(a: &Args, owner_token: Option<String>, output: impl FnMut(String)) -> Re
         // The session owns the monitor; the hooks come off when it ends.
         user_events: Box::new(move || monitor.drain()),
         // What is shared, printed once the user said yes.
-        consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
+        consent: Some(a.consent_gate().sharing(disclosure(a))),
         owner_token,
     };
     runner::run_with_output(CLIENT_NAME, a, backends, hooks, output)
@@ -156,7 +155,7 @@ fn real(a: &Args, owner_token: Option<String>, _: impl FnMut(String)) -> Result<
     let _ = RunHooks {
         target: FAKE_TARGET,
         user_events: Box::new(Vec::new),
-        consent: Some(Gate::terminal(a.yes)),
+        consent: Some(a.consent_gate()),
         owner_token,
     };
     Err("the real Windows backends run on Windows only; use --fake here".into())

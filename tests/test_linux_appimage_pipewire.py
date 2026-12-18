@@ -116,3 +116,12 @@ def test_bundled_commands_use_isolated_python_without_a_server_or_pipewire(appdi
     assert done.returncode == 0, done.stderr
     assert (appdir / "command").read_text().splitlines() == ["-I", "-m", "skyfall", *args]
     assert not (appdir / "client.started").exists() and not (appdir / "brain.started").exists()
+
+
+@pytest.mark.parametrize("flag", ["--show-consent", "--forget-consent"])
+def test_appimage_manages_client_consent_without_starting_the_brain(appdir, flag):
+    (appdir / "usr/bin/skyfall-linux").write_text('#!/bin/sh\nprintf "%s\\\\n" "$@" >"$TEST_DIR/client-args"\n')
+    done = run(appdir, flag, pipewire=True)
+    assert done.returncode == 0, done.stderr
+    assert (appdir / "client-args").read_text().splitlines() == [flag]
+    assert not (appdir / "brain.started").exists()

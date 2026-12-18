@@ -62,6 +62,12 @@ impl Gate {
         Gate::new(default_path(), yes, Box::new(ask_terminal))
     }
 
+    /// Ignore earlier approvals and never write this run's decision to disk.
+    pub fn once(mut self) -> Self {
+        self.path = None;
+        self
+    }
+
     /// The recipients accepted so far; None before the first yes.
     fn accepted(&self) -> Option<BTreeSet<String>> {
         load(self.path.as_ref()?).ok().map(|s| s.accepted)
@@ -239,6 +245,33 @@ fn save(path: &Path, data: &[u8]) -> io::Result<()> {
         let _ = std::fs::remove_file(&temp);
     }
     result
+}
+
+/// Local-only commands. Never start the brain, request a display or open a
+/// saved path for writing. Forgetting also works on a corrupt regular file.
+pub(crate) fn manage(path: &Path, forget: bool) -> io::Result<String> {
+    let none = "No saved client consent.";
+    if forget {
+        match check_file(path).and_then(|()| std::fs::remove_file(path)) {
+            Ok(()) => Ok("Saved client consent cleared. The next real task will ask again.".into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(none.into()),
+            Err(e) => Err(e),
+        }
+    } else {
+        match load(path) {
+            Ok(stored) if stored.accepted.is_empty() => Ok("Saved client consent: local only.".into()),
+            Ok(stored) => {
+                let names = stored
+                    .accepted
+                    .into_iter()
+                    .map(crate::terminal::line)
+                    .collect::<Vec<_>>();
+                Ok(format!("Saved client recipients:\n  {}", names.join("\n  ")))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(none.into()),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -445,6 +478,40 @@ mod tests {
             assert_eq!(std::fs::read(&other).unwrap(), original);
             std::fs::remove_file(&path).unwrap();
         }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_one_time_decision_never_reads_or_changes_earlier_consent() {
+        let d = dir("once");
+        let path = d.join(FILE);
+        let (mut g, _) = gate(&path, true, &[]);
+        g.check(&names(&["Google"]), &mut |_| {}).unwrap();
+        let (g, asked) = gate(&path, false, &[Some("yes"), Some("no")]);
+        let mut g = g.once();
+        g.check(&names(&["Google"]), &mut |_| {}).unwrap();
+        assert!(g.check(&names(&["Google"]), &mut |_| {}).is_err());
+        assert_eq!(asked.borrow().len(), 2);
+        let (g, _) = gate(&path, true, &[]);
+        g.once().check(&names(&["OpenAI"]), &mut |_| {}).unwrap();
+        assert_eq!(manage(&path, false).unwrap(), "Saved client recipients:\n  Google");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn inspect_and_clear_distinguish_local_consent_from_no_consent() {
+        let d = dir("manage");
+        let path = d.join(FILE);
+        assert_eq!(manage(&path, false).unwrap(), "No saved client consent.");
+        assert!(!d.exists());
+        let (mut g, _) = gate(&path, true, &[]);
+        g.check(&[], &mut |_| {}).unwrap();
+        assert!(manage(&path, false).unwrap().contains("local only"));
+        std::fs::write(&path, b"{bad").unwrap();
+        assert!(manage(&path, false).is_err());
+        assert!(manage(&path, true).unwrap().contains("cleared"));
+        assert_eq!(manage(&path, true).unwrap(), "No saved client consent.");
+        assert!(!path.exists());
         std::fs::remove_dir_all(d).unwrap();
     }
 

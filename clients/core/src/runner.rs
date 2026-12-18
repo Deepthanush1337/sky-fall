@@ -33,6 +33,15 @@ pub struct Args {
     /// Accept the recipients the run names without being asked (real runs
     /// ask in the terminal before the first frame).
     pub yes: bool,
+    /// Skip both reading and saving long-lived approvals.
+    pub consent_once: bool,
+}
+
+impl Args {
+    pub fn consent_gate(&self) -> consent::Gate {
+        let gate = consent::Gate::terminal(self.yes);
+        if self.consent_once { gate.once() } else { gate }
+    }
 }
 
 pub fn parse_args(args: &[String]) -> Result<Args, String> {
@@ -44,6 +53,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
         fake: false,
         seconds: 30,
         yes: false,
+        consent_once: false,
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
@@ -64,6 +74,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
             "--yes" => a.yes = true,
+            "--consent-once" => a.consent_once = true,
             "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("unknown argument {}\n{USAGE}", terminal::line(other.into()))),
         }
@@ -93,7 +104,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: [--fake] [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
+pub const USAGE: &str = "usage: [--fake] [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes] [--consent-once]";
 
 /// Handle informational flags before opening a connection or any desktop backend.
 pub fn client_args(client_name: &str, extra_help: &str) -> Result<Vec<String>, i32> {
@@ -121,6 +132,9 @@ pub fn client_args(client_name: &str, extra_help: &str) -> Result<Vec<String>, i
   --private NAME  Share only one app. Required for background mode.
   --seconds N     Task timeout in seconds (default 30).
   --yes           Accept the named recipients without a consent prompt.
+  --consent-once  Ignore saved approvals and keep this decision off disk.
+  --show-consent  Show saved recipients offline. Use alone.
+  --forget-consent  Clear saved approvals offline. Use alone.
   --version       Print the client version.
 
 Dry-run prevents input. It can still send screenshots to configured providers."
@@ -130,6 +144,29 @@ Dry-run prevents input. It can still send screenshots to configured providers."
     if args.iter().any(|arg| arg == "--version") {
         println!("{name} {}", env!("CARGO_PKG_VERSION"));
         return Err(0);
+    }
+    if let Some(flag) = args
+        .iter()
+        .find(|s| matches!(s.as_str(), "--show-consent" | "--forget-consent"))
+    {
+        if args.len() != 1 {
+            eprintln!("{flag} must be used alone.");
+            return Err(2);
+        }
+        let Some(path) = consent::default_path() else {
+            eprintln!("Cannot locate the home directory for client consent.");
+            return Err(1);
+        };
+        return match consent::manage(&path, flag == "--forget-consent") {
+            Ok(message) => {
+                println!("{message}");
+                Err(0)
+            }
+            Err(e) => {
+                eprintln!("Cannot manage client consent: {e}");
+                Err(1)
+            }
+        };
     }
     Ok(args)
 }
@@ -198,7 +235,7 @@ pub fn main(client_name: &str, real: fn() -> Result<Backends, String>) -> i32 {
     };
     let mut hooks = RunHooks::fake();
     if !a.fake {
-        hooks.consent = Some(consent::Gate::terminal(a.yes));
+        hooks.consent = Some(a.consent_gate());
     }
     exit_code(run_with_output(client_name, &a, backends, hooks, |line| {
         println!("{line}")
@@ -752,6 +789,15 @@ mod tests {
         assert_eq!(brain.join().unwrap().frames, 0);
         assert!(asked.borrow()[0].contains("OpenAI is new"), "{:?}", asked.borrow());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn one_time_consent_can_be_interactive_or_explicit() {
+        assert!(!parse_args(&[]).unwrap().consent_once);
+        let interactive = parse_args(&s(&["--consent-once"])).unwrap();
+        assert!(interactive.consent_once && !interactive.yes);
+        let yes = parse_args(&s(&["--yes", "--consent-once"])).unwrap();
+        assert!(yes.consent_once && yes.yes);
     }
 
     #[test]

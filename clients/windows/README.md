@@ -2,6 +2,8 @@
 
 This guide covers the Rust command-line client. For the graphical workspace with local dictation and per-run Drive consent, see [Windows desktop](../../README.md#windows-desktop).
 
+Use `skyfall-windows --show-consent` to inspect saved recipients offline or `skyfall-windows --forget-consent` to clear them. Add `--consent-once` to a task to [approve recipients for one run](../README.md#manage-screen-sharing-consent).
+
 The Windows client: the shared Rust core (`../core`) plus real Windows
 backends. One binary, `skyfall-windows`, talks to the brain over the loopback
 WebSocket like the macOS app does.

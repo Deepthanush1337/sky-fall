@@ -391,6 +391,8 @@ The desktop apps show the selected provider and capture scope. The CLI uses your
 
 To keep inference local, check that every enabled endpoint is on your computer, including custom base URLs. Choose a local vision server, `--decider local` and [local speech](#voice-that-stays-on-this-computer). Model downloads, update checks and websites opened by tasks can still use the network.
 
+**Manage Rust client approvals.** Use `skyfall-linux --show-consent` or `skyfall-windows --show-consent` in a private terminal to review saved recipients offline. Use `--forget-consent` alone to clear them. Add [`--consent-once`](clients/README.md#manage-screen-sharing-consent) to a task to ignore existing approvals and leave them unchanged.
+
 **Inspect local history.** Run `skyfall history --titles` on a private terminal to see task names. Titles can contain sensitive information. The command reads the standalone CLI database without sending requests or opening a screen session. It omits notes, Windows workspace records and JSONL logs.
 
 **Skip saved history for one task.** Add `--no-history` to `skyfall run` to keep tasks and notes in memory and skip the JSONL log. The run cannot see previous tasks or change their status. This option also works with voice input. It leaves provider requests, terminal output and shell history unchanged. Do not combine it with `--runs-dir`.

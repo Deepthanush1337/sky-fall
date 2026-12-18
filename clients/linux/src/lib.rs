@@ -49,7 +49,6 @@ pub mod pw;
 pub mod x11;
 
 use skyfall_client_core::backend::Backends;
-use skyfall_client_core::consent::Gate;
 use skyfall_client_core::fakes;
 use skyfall_client_core::privacy::TargetBinding;
 use skyfall_client_core::protocol::Mode;
@@ -155,7 +154,7 @@ pub fn run_real(a: &Args, output: impl FnMut(String)) -> Result<(), String> {
         target: real.target.unwrap_or(FAKE_TARGET),
         user_events: user_monitor(monitor),
         // What is shared, printed once the user said yes.
-        consent: Some(Gate::terminal(a.yes).sharing(disclosure(a))),
+        consent: Some(a.consent_gate().sharing(disclosure(a))),
         owner_token: None,
     };
     runner::run_with_output(CLIENT_NAME, a, real.backends, hooks, output)

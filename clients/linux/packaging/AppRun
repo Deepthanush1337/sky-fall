@@ -64,6 +64,8 @@ Usage: Skyfall.AppImage [command] [options]
   doctor          Check setup. Configured services may be contacted.
   brain           Run the local service only.
   client          Connect to an existing service. See client --help.
+  --show-consent  List saved native client recipients offline.
+  --forget-consent  Clear saved native client approvals offline.
   --version       Show the bundled Skyfall version.
 
 With client flags alone, Skyfall starts a local service if needed.
@@ -73,6 +75,7 @@ HELP
     exit 0 ;;
   demo|history|replay|doctor|--version) exec "$PY" -I -m skyfall "$@" ;;
   brain) shift; brain "$@" ;;
+  --show-consent|--forget-consent) need_pipewire; exec "$CLIENT" "$@" ;;
   client) shift; need_pipewire; exec "$CLIENT" "$@" ;;
 esac
 
