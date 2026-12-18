@@ -36,7 +36,8 @@ OFFLINE_PROVIDERS = frozenset({"fake"})
 SELF_HOSTED = frozenset({"openai-compatible", "ollama", "lmstudio", "vllm", "nemotron"})
 
 
-def _server_url(cfg: Config, vendor: str) -> str:
+def server_url(cfg: Config, vendor: str) -> str:
+    """Configured URL with the Nemotron decider's built-in fallback."""
     url = cfg.base_url(vendor)
     if not url and vendor == "nemotron":
         return "http://127.0.0.1:8000/v1"  # decide/nemotron.py's default
@@ -62,7 +63,7 @@ def service_origins(cfg: Config) -> dict[str, str]:
         if vendor not in SELF_HOSTED or vendor in origins:
             continue
         try:
-            target = httpx.URL(_server_url(cfg, vendor))
+            target = httpx.URL(server_url(cfg, vendor))
         except (ValueError, httpx.InvalidURL):
             # An invalid address will be rejected when the job runs.
             continue
@@ -73,7 +74,7 @@ def service_origins(cfg: Config) -> dict[str, str]:
 
 def _loopback_server(cfg: Config, vendor: str) -> bool:
     try:
-        url = _server_url(cfg, vendor)
+        url = server_url(cfg, vendor)
     except ValueError:
         return False
     return _is_loopback(urlsplit(url).hostname)

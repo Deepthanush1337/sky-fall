@@ -13,7 +13,7 @@ from .. import cli
 from ..audio import local_speech
 from ..config import Config, split_spec
 from ..redact import redact
-from ..safety import KillSwitch
+from ..safety import KillSwitch, egress
 from ..types import DisplayGeometry
 
 DEMO = "fake:demo"
@@ -32,6 +32,28 @@ MODELS = {
     "Anthropic": cli.DEFAULT_PING_MODELS["anthropic"],
     **({"ChatGPT (Codex)": "chatgpt:"} if sys.platform != "win32" else {}),
 }
+
+
+def model_destination(cfg: Config, spec: str) -> str:
+    """Where a desktop job sends data, without any private URL components."""
+    vendor, rest = split_spec(spec)
+    if vendor == "structured":
+        spec = rest
+        vendor, _ = split_spec(spec)
+    if vendor in egress.OFFLINE_DECIDERS:
+        return "on this computer"
+    if vendor in {"chatgpt", "codex"}:
+        return "OpenAI via the signed-in Codex CLI"
+    if vendor == "structured":
+        raise ValueError("Choose a provider for the structured safety model.")
+    service = cli._key_vendor(spec) or vendor
+    url = egress.server_url(cfg, service)
+    if not url and service == "typesafe":
+        url = "https://api.typesafe.ai/v1"
+    endpoint = urlsplit(url)
+    if not endpoint.hostname:
+        raise ValueError("Missing provider endpoint.")
+    return f"{endpoint.scheme}://{endpoint.netloc}"
 
 
 class SelectedScreen:
@@ -133,10 +155,7 @@ class Session:
         if recipe:
             self.destination = "Local routine"
         elif not self.demo:
-            endpoint = urlsplit(cfg.base_url(vendor))
-            if not endpoint.hostname:
-                raise ValueError("Missing provider endpoint.")
-            self.destination = f"{endpoint.scheme}://{endpoint.netloc}"
+            self.destination = model_destination(cfg, provider)
         self.cfg = replace(
             cfg,
             provider=provider,
@@ -157,6 +176,18 @@ class Session:
         self.result = None
         self.live = live
         self.voice_monitor = None
+
+    def model_disclosure(self) -> str:
+        """Additional recipients for the authorization dialog, including Voice Drive."""
+        if self.demo or self.recipe:
+            return ""
+        cfg = self.cfg
+        detail = f" Decision model · {cfg.decider} ({model_destination(cfg, cfg.decider)})."
+        if cfg.review_clicks:
+            reviewer = cfg.review_provider or cfg.provider
+            destination = model_destination(cfg, reviewer)
+            detail += f" Click review sends the unmarked frame and task to {reviewer} ({destination})."
+        return detail
 
     def capture(self):
         if self.demo:

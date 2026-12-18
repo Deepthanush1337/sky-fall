@@ -1370,10 +1370,7 @@ class Workspace(Floating):
                     detail += (
                         " Skyfall uses local controls only. If matching fails, replay stops without contacting a model."
                     )
-                elif session.cfg.review_clicks:
-                    reviewer = session.cfg.review_provider or session.cfg.provider
-                    detail += f" Click review sends the unmarked frame and task to {reviewer}."
-                box.setInformativeText(detail + f" Decision model · {decider}. Skyfall minimizes during capture.")
+                box.setInformativeText(detail + session.model_disclosure() + " Skyfall minimizes during capture.")
                 box.setStandardButtons(QMessageBox.StandardButton.Cancel)
                 allow = box.addButton(
                     "Start Voice Drive"

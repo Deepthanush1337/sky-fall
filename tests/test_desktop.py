@@ -88,6 +88,38 @@ def test_guardrails(monkeypatch):
     assert asyncio.run(session.run()) == 1
 
 
+def test_chatgpt_uses_the_signed_in_cli_without_an_http_endpoint(monkeypatch):
+    from skyfall.desktop.session import MODELS
+
+    monkeypatch.setitem(MODELS, "ChatGPT (Codex)", "chatgpt:")
+    session = Session(Config(), "chatgpt:", "draft", 1, False, print)
+    assert session.destination == "OpenAI via the signed-in Codex CLI"
+
+
+@pytest.mark.parametrize(
+    "decider,service,host",
+    [
+        ("structured:vllm:safe", "VLLM", "check.example"),
+        ("nemotron", "NEMOTRON", "text.example"),
+        ("gemini-decision", "GEMINI", "decision.example"),
+        ("jev:openrouter:typesafe/jev", "OPENROUTER", "router.example"),
+        ("jev", "TYPESAFE", "jev.example"),
+    ],
+)
+def test_disclose_only_the_active_reviewer_and_decision_origins(monkeypatch, decider, service, host):
+    monkeypatch.setenv(f"SKYFALL_{service}_BASE_URL", f"https://{host}:8910/private?token=secret")
+    monkeypatch.setenv("SKYFALL_LMSTUDIO_BASE_URL", "https://review.example/private#secret")
+    cfg = Config(review_clicks=True, review_provider="lmstudio:review")
+    session = Session(cfg, "ollama:test", "draft", 1, False, print, decider=decider)
+    detail = session.model_disclosure()
+    assert f"{decider} (https://{host}:8910)" in detail
+    assert "lmstudio:review (https://review.example)" in detail
+    assert "secret" not in detail and "private" not in detail
+    session.cfg.review_clicks = False
+    assert "review.example" not in session.model_disclosure()
+    assert Session(cfg, DEMO, "", 1, False, print).model_disclosure() == ""
+
+
 def test_selection_never_falls_back_to_another_display(monkeypatch):
     screen = DisplayGeometry(1, 0, 0, 1280, 720, 1)
     monkeypatch.setattr(displays, "list_displays", lambda: [screen])
@@ -356,8 +388,13 @@ def test_workspace_navigation_and_run(monkeypatch):
         widget_screen = widget.display.currentData()
         handsfree.setattr(window, "drive", voice_drive)
         handsfree.setattr(window.QMessageBox, "exec", lambda box: dialogs.append(box.informativeText()))
+        handsfree.setenv("SKYFALL_LMSTUDIO_BASE_URL", "https://review.example/hidden")
+        widget.review_box.setChecked(True)
+        widget.review_model.setText("lmstudio:review")
         widget.drive.click()
         assert widget.worker is None and len(dialogs) == 1
+        assert "lmstudio:review (https://review.example)" in dialogs[0] and "hidden" not in dialogs[0]
+        widget.review_box.setChecked(False)
         assert "full screen" in dialogs[0] and "10 minutes" in dialogs[0]
         handsfree.setattr(
             window.QMessageBox,
