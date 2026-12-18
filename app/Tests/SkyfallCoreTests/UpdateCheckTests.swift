@@ -160,8 +160,42 @@ import Testing
         #expect(seen == [5])
     }
 
-    @Test func runnerTimesOut() {
-        let r = UpdateCheck.Runner(executable: "/bin/sleep", prefix: [], environment: [:])
-        #expect(r.run(["5"], timeout: 0.3) == nil)
+    @Test func runnerTimesOutEvenWhenTheChildIgnoresTermination() {
+        let r = UpdateCheck.Runner(executable: "/bin/sh", prefix: ["-c"], environment: [:])
+        let start = ProcessInfo.processInfo.systemUptime
+        #expect(r.run(["trap '' TERM; exec /bin/sleep 5"], timeout: 0.3) == nil)
+        #expect(ProcessInfo.processInfo.systemUptime - start < 3)
+    }
+
+    @Test func runnerDrainsBothPipesAndFlushesAnUnterminatedProgressLine() throws {
+        let script = #"""
+        i=0
+        while [ "$i" -lt 4096 ]; do
+          printf '0123456789abcdef'
+          printf 'diagnostic line %s\n' "$i" >&2
+          i=$((i + 1))
+        done
+        printf '{"progress": 6, "total": 10}' >&2
+        """#
+        let r = UpdateCheck.Runner(executable: "/bin/sh", prefix: ["-c"], environment: [:])
+        var seen: [Int64] = []
+        let out = r.run([script], timeout: 10) { done, _ in seen.append(done) }
+        #expect(out == Data(String(repeating: "0123456789abcdef", count: 4096).utf8))
+        #expect(seen == [6])
+    }
+
+    @Test func runnerBoundsTheJSONAnswerAndUnterminatedDiagnostics() {
+        let r = UpdateCheck.Runner(executable: "/bin/sh", prefix: ["-c"], environment: [:])
+        #expect(r.run(["/usr/bin/head -c 4194305 /dev/zero"], timeout: 10) == nil)
+        #expect(r.run(["/usr/bin/head -c 65537 /dev/zero >&2"], timeout: 10) == nil)
+    }
+
+    @Test func runnerRejectsInvalidTimeoutsAndMissingExecutables() {
+        let r = UpdateCheck.Runner(executable: "/bin/echo", prefix: [], environment: [:])
+        for timeout in [0, -1, Double.nan, Double.infinity] {
+            #expect(r.run(["unexpected"], timeout: timeout) == nil)
+        }
+        let missing = UpdateCheck.Runner(executable: "/no/such/updater", prefix: [], environment: [:])
+        #expect(missing.run([], timeout: 1) == nil)
     }
 }

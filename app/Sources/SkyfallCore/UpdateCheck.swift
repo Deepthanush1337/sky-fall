@@ -218,38 +218,72 @@ public enum UpdateCheck {
             p.standardOutput = out
             p.standardError = err
             p.standardInput = FileHandle.nullDevice
-            var collected = Data()
-            let lock = NSLock()
-            out.fileHandleForReading.readabilityHandler = { h in
-                let d = h.availableData
-                lock.lock(); collected.append(d); lock.unlock()
+            // Drain both pipes on this thread. A readability handler can race
+            // the final read, and waiting for EOF can hang if a subprocess
+            // inherits a writer. Check the deadline even under constant output.
+            let stdout = out.fileHandleForReading.fileDescriptor
+            let stderr = err.fileHandleForReading.fileDescriptor
+            for fd in [stdout, stderr] {
+                let flags = fcntl(fd, F_GETFL)
+                guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return nil }
             }
-            var pending = ""
-            func lines(_ d: Data, flush: Bool) {
-                lock.lock()
-                pending += String(decoding: d, as: UTF8.self)
-                if flush { pending += "\n" }
-                var found: [(Int64, Int64)] = []
-                while let nl = pending.firstIndex(of: "\n") {
-                    let line = String(pending[..<nl])
-                    pending = String(pending[pending.index(after: nl)...])
-                    if let pr = UpdateCheck.progress(line) { found.append((pr.done, pr.total)) }
-                }
-                lock.unlock()
-                for (d, t) in found { progress(d, t) }
-            }
-            err.fileHandleForReading.readabilityHandler = { h in lines(h.availableData, flush: false) }
+            guard timeout.isFinite && timeout > 0 else { return nil }
+            let start = ProcessInfo.processInfo.systemUptime
             do { try p.run() } catch { return nil }
-            let deadline = Date().addingTimeInterval(timeout)
-            while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
-            if p.isRunning { p.terminate(); p.waitUntilExit(); return nil }
-            p.waitUntilExit()
-            out.fileHandleForReading.readabilityHandler = nil
-            err.fileHandleForReading.readabilityHandler = nil
-            let rest = out.fileHandleForReading.readDataToEndOfFile()
-            lines(err.fileHandleForReading.readDataToEndOfFile(), flush: true)
-            lock.lock(); defer { lock.unlock() }
-            return collected + rest
+            defer {
+                if p.isRunning {
+                    let pid = p.processIdentifier
+                    p.terminate()
+                    // A child can ignore or mask SIGTERM. Never wait indefinitely.
+                    let grace = ProcessInfo.processInfo.systemUptime + 0.25
+                    while p.isRunning && ProcessInfo.processInfo.systemUptime < grace {
+                        Thread.sleep(forTimeInterval: 0.01)
+                    }
+                    if p.isRunning && pid > 0 { kill(pid, SIGKILL) }
+                }
+            }
+            var collected = Data(), pending = Data()
+            var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+            func report(_ bytes: Data) {
+                if let pr = UpdateCheck.progress(String(decoding: bytes, as: UTF8.self)) {
+                    progress(pr.done, pr.total)
+                }
+            }
+            while ProcessInfo.processInfo.systemUptime - start < timeout {
+                let finished = !p.isRunning
+                var received = false
+                for fd in [stdout, stderr] {
+                    let n = read(fd, &buffer, buffer.count)
+                    if n < 0 {
+                        if errno == EINTR { received = true; continue }
+                        if errno == EAGAIN || errno == EWOULDBLOCK { continue }
+                        return nil
+                    }
+                    guard n > 0 else { continue }
+                    received = true
+                    if fd == stdout {
+                        collected.append(buffer, count: n)
+                        // The answer is a single JSON object. The downloaded
+                        // asset goes to disk, never through this pipe.
+                        if collected.count > 4 * 1024 * 1024 { return nil }
+                    } else {
+                        pending.append(buffer, count: n)
+                        while let newline = pending.firstIndex(of: 10) {
+                            report(pending[..<newline])
+                            pending.removeSubrange(...newline)
+                        }
+                        if pending.count > 64 * 1024 { return nil }
+                    }
+                }
+                if !received {
+                    if finished {
+                        if !pending.isEmpty { report(pending) }
+                        return collected
+                    }
+                    Thread.sleep(forTimeInterval: 0.02)
+                }
+            }
+            return nil
         }
 
         public func check(current: String, timeout: TimeInterval = 60) -> Outcome {
