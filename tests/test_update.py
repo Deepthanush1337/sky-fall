@@ -276,6 +276,20 @@ def test_redirect_within_allowed_host_followed(gh, feed_dir, key, tmp_path):
     assert update.download("0.2.0", tmp_path / "dl", "macos-arm64", feed(gh, keys))["status"] == "downloaded"
 
 
+def test_delayed_response_stops_with_the_fixture(feed_dir):
+    from urllib.request import ProxyHandler, build_opener
+
+    errors = []
+    with FakeGitHub(feed_dir) as server:
+        server.server.handle_error = lambda *_: errors.append(sys.exception())
+        server.delay = 1.0
+        with pytest.raises(TimeoutError):
+            build_opener(ProxyHandler({})).open(server.base, timeout=0.2)
+    assert len(server.requests) == 1
+    assert not server.thread.is_alive()
+    assert not errors
+
+
 def test_timeout(gh, feed_dir, key):
     priv, keys = key
     release(feed_dir, "0.3.0", priv)

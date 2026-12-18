@@ -129,10 +129,13 @@ class FakeGitHub:
         self.requests: list[tuple[str, str, dict, int]] = []
         self.redirects: dict[str, str] = {}  # file name -> Location
         self.delay = 0.0
+        self.stopping = threading.Event()
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+
+            timeout = 5  # teardown also finishes for a client that never sends a request
 
             def log_message(self, *a):  # quiet
                 pass
@@ -140,8 +143,11 @@ class FakeGitHub:
             def do_GET(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 outer.requests.append(("GET", self.path, dict(self.headers.items()), n))
-                if outer.delay:
-                    time.sleep(outer.delay)
+                # A timeout test deliberately disconnects before the reply.
+                # Cancel that reply as soon as its fixture begins teardown.
+                if outer.delay and outer.stopping.wait(outer.delay):
+                    self.close_connection = True
+                    return
                 path = urlsplit(self.path).path
                 if path == f"/api/repos/{REPO}/releases":
                     f = outer.root / "releases.json"
@@ -152,6 +158,7 @@ class FakeGitHub:
                     tag, _, name = path[len(prefix) :].partition("/")
                     if name in outer.redirects:
                         self.send_response(302)
+                        self.send_header("Connection", "close")
                         self.send_header("Location", outer.redirects[name])
                         self.send_header("Content-Length", "0")
                         self.end_headers()
@@ -174,23 +181,26 @@ class FakeGitHub:
 
             def _send(self, body: bytes, ctype: str, code: int = 200):
                 self.send_response(code)
+                self.send_header("Connection", "close")
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
+        self.server.daemon_threads = False  # server_close joins every request handler
         self.port = self.server.server_address[1]
         self.base = f"http://127.0.0.1:{self.port}"
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
 
     def __enter__(self):
         self.thread.start()
         return self
 
     def __exit__(self, *exc):
+        self.stopping.set()
         self.server.shutdown()
+        self.thread.join()
         self.server.server_close()
 
 
