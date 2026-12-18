@@ -75,14 +75,16 @@ impl Policy {
 }
 
 pub fn map(r: [f64; 4], region: [f64; 4], frame: [u32; 2]) -> Rect {
-    let sx = frame[0] as f64 / region[2];
-    let sy = frame[1] as f64 / region[3];
-    [
-        ((r[0] - region[0]) * sx).floor() as i64,
-        ((r[1] - region[1]) * sy).floor() as i64,
-        (r[2] * sx).ceil() as i64,
-        (r[3] * sy).ceil() as i64,
-    ]
+    // Round outward at both edges. Rounding just the width drops the
+    // last covered pixel when the mapped origin lies between pixels.
+    let span = |pos: f64, length: f64, origin: f64, scale: f64| {
+        let start = ((pos - origin) * scale).floor() as i64;
+        let end = ((pos - origin + length) * scale).ceil() as i64;
+        (start, end.saturating_sub(start))
+    };
+    let (x, w) = span(r[0], r[2], region[0], frame[0] as f64 / region[2]);
+    let (y, h) = span(r[1], r[3], region[1], frame[1] as f64 / region[3]);
+    [x, y, w, h]
 }
 
 pub fn sensitive(text: &str) -> bool {
@@ -171,6 +173,27 @@ mod tests {
         assert_eq!(out, vec![field.rect]);
         field.rect[2] = 0;
         assert!(password_masks(&[field], &mut out).is_err());
+    }
+
+    #[test]
+    fn pins_hide_elements_on_every_partially_covered_pixel() {
+        let policy = Policy::parse("-99,21,20,20", "", "").unwrap();
+        let pins = policy.mapped([-100., 20., 200., 200.], [100, 100]);
+        assert_eq!(pins, [[0, 0, 11, 11]]);
+        let mut nodes = [[0, 0, 1, 1], [10, 10, 1, 1], [11, 10, 1, 1], [10, 11, 1, 1]].map(|rect| AxNode {
+            rect,
+            ..Default::default()
+        });
+        hide(&mut nodes, &pins);
+        assert_eq!(nodes.map(|n| n.secure), [true, true, false, false]);
+    }
+
+    #[test]
+    fn pins_crossing_the_capture_origin_cover_the_visible_edge() {
+        assert_eq!(
+            map([-1., -1., 2., 2.], [0., 0., 600., 400.], [300, 200]),
+            [-1, -1, 2, 2]
+        );
     }
 
     #[test]

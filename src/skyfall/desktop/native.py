@@ -90,6 +90,27 @@ def parse_firewall(regions: str = "", apps: str = "", scan: bool = False) -> dic
     return out
 
 
+def surface_environment(privacy):
+    """Keep the capture helper isolated and combine both sources of restrictions."""
+    allowed = {"SYSTEMROOT", "WINDIR", "USERPROFILE", "TEMP", "TMP", "LOCALAPPDATA"}
+    separators = {"SKYFALL_NEVER_SHARE": ",", "SKYFALL_REDACT_RECTS": ";"}
+    scan = "SKYFALL_SCAN_TEXT"
+    rules = privacy or {}
+    if rules.keys() - separators.keys() - {scan}:
+        raise ValueError("Unknown privacy setting")
+    allowed.update(separators, {scan})
+    env = {k.upper(): v for k, v in os.environ.items() if k.upper() in allowed}
+    for key, separator in separators.items():
+        if value := rules.get(key):
+            env[key] = separator.join(filter(None, (env.get(key), value)))
+    flags = (env.get(scan, ""), rules.get(scan, ""))
+    if any(flag not in ("", "0", "1") for flag in flags):
+        raise ValueError("Invalid text scan option")
+    if "1" in flags:
+        env[scan] = "1"
+    return env
+
+
 class Surface:
     def __init__(self, process):
         self.process = process
@@ -110,33 +131,13 @@ class Surface:
         ]
         if target:
             args.extend([str(target.pid), str(target.born)])
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k.upper()
-            in (
-                "SYSTEMROOT",
-                "WINDIR",
-                "USERPROFILE",
-                "TEMP",
-                "TMP",
-                "LOCALAPPDATA",
-                "SKYFALL_REDACT_RECTS",
-                "SKYFALL_NEVER_SHARE",
-                "SKYFALL_SCAN_TEXT",
-            )
-        }
-        if privacy:
-            for k, v in privacy.items():
-                if v:
-                    env[k] = v
         proc = await asyncio.create_subprocess_exec(
             *args,
             stdin=-1,
             stdout=-1,
             stderr=-1,
             creationflags=subprocess.CREATE_NO_WINDOW,
-            env=env,
+            env=surface_environment(privacy),
         )
         return cls(proc)
 

@@ -414,6 +414,19 @@ mod tests {
     }
 
     #[test]
+    fn fractional_pin_keeps_the_full_five_pixel_margin() {
+        let mut frame = solid(30, 30, [255; 3]);
+        let rect = skyfall_client_core::firewall::map([15., 15., 4., 4.], [0., 0., 60., 60.], [30, 30]);
+        frame.mask(rect).unwrap();
+        for y in 0..30 {
+            for x in 0..30 {
+                let masked = (2..15).contains(&x) && (2..15).contains(&y);
+                assert_eq!(frame.px(x, y)[0], if masked { 0 } else { 255 });
+            }
+        }
+    }
+
+    #[test]
     fn readback_strips_row_padding() {
         let mut rows = vec![0u8; 2 * 16];
         rows[..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);

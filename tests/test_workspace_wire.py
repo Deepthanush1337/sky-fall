@@ -336,3 +336,30 @@ def test_windows_launch_without_start_menu(monkeypatch, task, expected):
     if "play" in task.lower():
         assert any("Which song" in line for line in messages)
         assert s.result.status == "asked"
+
+
+@pytest.mark.parametrize("inherited,selected", [("1", False), ("0", True), ("1", True)])
+def test_native_capture_merges_privacy_rules_without_inheriting_secrets(monkeypatch, inherited, selected):
+    from skyfall.desktop import native
+
+    monkeypatch.setenv("SKYFALL_NEVER_SHARE", "bank.exe")
+    monkeypatch.setenv("SKYFALL_REDACT_RECTS", "-20,0,10,12")
+    monkeypatch.setenv("SKYFALL_SCAN_TEXT", inherited)
+    monkeypatch.setenv("SKYFALL_OWNER_TOKEN", "do-not-forward")
+    rules = native.parse_firewall("0,5,8,9", "Notes", selected)
+    env = native.surface_environment(rules)
+    assert env["SKYFALL_NEVER_SHARE"] == "bank.exe,notes"
+    assert env["SKYFALL_REDACT_RECTS"] == "-20,0,10,12;0,5,8,9"
+    assert env["SKYFALL_SCAN_TEXT"] == "1"
+    assert "SKYFALL_OWNER_TOKEN" not in env
+    assert native.surface_environment(None)["SKYFALL_NEVER_SHARE"] == "bank.exe"
+
+
+def test_workspace_does_not_hide_invalid_inherited_scan_flags(monkeypatch):
+    from skyfall.desktop import native
+
+    monkeypatch.setenv("SKYFALL_SCAN_TEXT", "typo")
+    with pytest.raises(ValueError, match="scan"):
+        native.surface_environment({"SKYFALL_SCAN_TEXT": "1"})
+    with pytest.raises(ValueError, match="Unknown"):
+        native.surface_environment({"PYTHONPATH": "unexpected"})
