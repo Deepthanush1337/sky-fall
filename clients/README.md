@@ -33,9 +33,9 @@ Try a client against a [local demo brain](../README.md#linux) with simulated cap
 cargo run --locked --manifest-path clients/Cargo.toml -p skyfall-linux -- --fake --text "show me a dry run"
 ```
 
-Modes: dry-run (the default), background, guide (explain, point and draw;
-the client refuses every acting command itself) and drive (needs the app's
-consent flow, so the headless binaries refuse it).
+In the demo, look for `preview: click at (640, 360)` and `preview: type 18 characters`. A dry-run lists proposed actions as they arrive. Coordinates refer to the captured image. Previews show text lengths and omit app and folder names. Model replies and error messages can still contain private information.
+
+Dry-run is the default. Guide refuses input and returns explanations in the terminal. Background requires a bound app. The headless binaries refuse Drive, which needs the app’s consent flow.
 
 ## Linux client
 

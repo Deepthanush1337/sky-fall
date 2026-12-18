@@ -17,7 +17,7 @@ use crate::disclosure;
 use crate::fakes;
 use crate::owner;
 use crate::privacy::{CaptureScope, TargetBinding, private_display};
-use crate::protocol::{BrainEvent, DEFAULT_BRAIN_URL, Mode};
+use crate::protocol::{BrainEvent, Commands, DEFAULT_BRAIN_URL, Mode};
 use crate::session::{ANOTHER_SKYFALL, Client, ClientConfig, UserMonitor};
 use crate::transport::{Transport, WsTransport};
 
@@ -322,7 +322,22 @@ pub fn run_with_output(
     }
     c.send_text(text)?;
     let start = Instant::now();
-    let outcome = wait_for_task(&mut c, Duration::from_secs(a.seconds), || start.elapsed());
+    let outcome = wait_for_task(
+        &mut c,
+        Duration::from_secs(a.seconds),
+        || start.elapsed(),
+        |batch| {
+            if a.mode == Mode::DryRun {
+                for command in &batch.cmds {
+                    if let Ok(line) = crate::lines::parse(&command.line)
+                        && let Some(step) = line.preview()
+                    {
+                        output(format!("preview: {step}"));
+                    }
+                }
+            }
+        },
+    );
     // Exit: let go of anything the agent still holds (the Drop does it too,
     // for error paths; this one reports what was released).
     let released = c.release_input();
@@ -382,6 +397,7 @@ fn wait_for_task<T: Transport>(
     c: &mut Client<T>,
     budget: Duration,
     mut elapsed: impl FnMut() -> Duration,
+    mut on_commands: impl FnMut(&Commands),
 ) -> Result<(), String> {
     let mut last_frame = Duration::ZERO;
     loop {
@@ -398,6 +414,7 @@ fn wait_for_task<T: Transport>(
             return Ok(()); // Esc twice while a batch ran
         }
         match event {
+            Some(BrainEvent::Commands(batch)) => on_commands(&batch),
             Some(BrainEvent::TaskUpdated(t)) => match t.state.as_str() {
                 "done" => return Ok(()),
                 "stopped" => return Err("task stopped".into()),
@@ -755,7 +772,7 @@ mod tests {
             // loop waits out the whole budget and says "timed out".
             let budget = Duration::from_secs(30);
             let mut clock = [0, 0, 0, 0].into_iter().map(Duration::from_secs);
-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
+            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), |_| {});
             assert_eq!(outcome, Err(message.to_string()), "{client} {code}");
         }
     }
@@ -791,7 +808,7 @@ mod tests {
             // The first read reaches the one-second refresh boundary.
             let budget = Duration::from_secs(seconds);
             let mut clock = [0, 1, 1, 1].into_iter().map(Duration::from_secs);
-            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget));
+            let outcome = wait_for_task(&mut c, budget, || clock.next().unwrap_or(budget), |_| {});
             assert_eq!(outcome, expected);
             assert_eq!(*h.grabs.borrow(), frames);
             assert_eq!(h.ax_reads.borrow().len(), frames as usize);

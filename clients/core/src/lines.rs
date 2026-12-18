@@ -97,6 +97,56 @@ pub const MAX_WAIT_MS: u64 = 10_000;
 pub const MAX_OPEN_CHARS: usize = 200;
 
 impl Line {
+    /// Describe a proposed input without echoing typed content, paths or
+    /// untrusted free-form text. Coordinates refer to the captured frame.
+    pub(crate) fn preview(&self) -> Option<String> {
+        fn key_name(key: &str) -> &str {
+            if key.len() <= 24 && key.bytes().all(|b| b.is_ascii_graphic()) {
+                key
+            } else {
+                "[key]"
+            }
+        }
+        fn length(text: &str) -> String {
+            match text.chars().count() {
+                1 => "1 character".into(),
+                n => format!("{n} characters"),
+            }
+        }
+        Some(match self {
+            Self::Move { x, y } => format!("move to ({x}, {y})"),
+            Self::Click { x, y, button, count } => {
+                let action = match button {
+                    Button::Left => "click",
+                    Button::Right => "right-click",
+                    Button::Middle => "middle-click",
+                };
+                let repeat = if *count > 1 {
+                    format!(" {count} times")
+                } else {
+                    String::new()
+                };
+                format!("{action}{repeat} at ({x}, {y})")
+            }
+            Self::Double { x, y } => format!("double-click at ({x}, {y})"),
+            Self::Drag { x1, y1, x2, y2 } => format!("drag from ({x1}, {y1}) to ({x2}, {y2})"),
+            Self::Scroll { x, y, dx, dy } => format!("scroll by ({dx}, {dy}) at ({x}, {y})"),
+            Self::Type { text } => format!("type {}", length(text)),
+            Self::Press { keys } => {
+                let chord = keys.iter().map(|k| key_name(k)).collect::<Vec<_>>().join("+");
+                format!("press {chord}")
+            }
+            Self::Hold { key } => format!("hold {}", key_name(key)),
+            Self::Release { key } => format!("release {}", key_name(key)),
+            Self::Wait { ms } => format!("wait {ms} ms"),
+            Self::PressElement { n } => format!("press element #{n}"),
+            Self::TypeElement { n, text } => format!("type {} into element #{n}", length(text)),
+            Self::FocusElement { n } => format!("focus element #{n}"),
+            Self::Open { .. } => "open an app or folder".into(),
+            Self::NoInput { .. } => return None,
+        })
+    }
+
     pub fn is_element(&self) -> bool {
         matches!(
             self,
@@ -366,6 +416,23 @@ fn element(verb: &str, right: bool, rest: &str) -> Result<Line, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_use_parsed_actions_without_echoing_free_text() {
+        for (line, expected) in [
+            ("rightclick 10, 20 x2", "right-click 2 times at (10, 20)"),
+            ("hotkey Ctrl+T", "press ctrl+t"),
+            ("press #3", "press element #3"),
+            ("press esc\x1b[2J", "press [key]"),
+            ("type 🍏", "type 1 character"),
+            (r#"type #2 "confidential""#, "type 12 characters into element #2"),
+            ("open private-folder", "open an app or folder"),
+            ("wait 150", "wait 150 ms"),
+        ] {
+            assert_eq!(parse(line).unwrap().preview().as_deref(), Some(expected));
+        }
+        assert_eq!(parse("note private").unwrap().preview(), None);
+    }
 
     #[test]
     fn parses_the_demo_script_and_elements() {

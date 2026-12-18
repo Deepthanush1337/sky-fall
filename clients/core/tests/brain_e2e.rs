@@ -234,6 +234,9 @@ fn the_binaries_runner_finishes_the_demo() {
     let a = skyfall_client_core::runner::parse_args(&args).unwrap();
     let out = skyfall_client_core::runner::run("skyfall-test/0.1", &a, fakes::backends(None).0).unwrap();
     assert!(out[0].starts_with("session s_"), "{out:?}");
+    assert!(out.iter().any(|l| l.starts_with("preview: click at")), "{out:?}");
+    assert!(out.iter().any(|l| l == "preview: type 18 characters"), "{out:?}");
+    assert!(!out.iter().any(|l| l.contains("hello from Skyfall")));
     assert!(out.iter().any(|l| l.starts_with("say: ")), "{out:?}");
     assert!(
         !out.iter().any(|l| l.contains("ok=false") || l.contains("timed out")),
