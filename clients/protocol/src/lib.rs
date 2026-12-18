@@ -338,6 +338,9 @@ pub struct SessionCreated {
     /// Effective provider when click review is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_provider: Option<String>,
+    /// Self-hosted service addresses as resolved by the connected brain.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub service_origins: std::collections::BTreeMap<String, String>,
     /// The brain's speech-to-text spec. Absent from older brains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stt: Option<String>,

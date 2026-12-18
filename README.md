@@ -386,6 +386,8 @@ The desktop apps show the selected provider and capture scope. The CLI uses your
 | Voice | Dictation stays on-device when using `onnx-asr` or `whisper-local`; push-to-talk / Voice Drive sends only when cloud STT is selected | Same |
 | Accessibility text | Foreground/active target metadata; password fields and masked secret text excluded | Bound target process only; passwords excluded |
 
+**Check the server name before sharing.** A separately started `skyfall serve` can load different settings from the app. With current versions on both ends, the Mac app and Rust clients name remote self-hosted servers and include an enabled click reviewer in the disclosure. Older services may omit these details. A loopback address can also forward requests elsewhere, so check the server configuration.
+
 To keep inference local, check that every enabled endpoint is on your computer, including custom base URLs. Choose a local vision server, `--decider local` and [local speech](#voice-that-stays-on-this-computer). Model downloads, update checks and websites opened by tasks can still use the network.
 
 **Inspect local history.** Run `skyfall history --titles` on a private terminal to see task names. Titles can contain sensitive information. The command reads the standalone CLI database without sending requests or opening a screen session. It omits notes, Windows workspace records and JSONL logs.

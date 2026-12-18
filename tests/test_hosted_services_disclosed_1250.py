@@ -140,11 +140,7 @@ def test_the_linux_appimage_starts_its_brain_with_only_named_hosted():
     assert 'brain) shift; brain "$@" ;;' in code  # `Skyfall.AppImage brain` by hand: unchanged
 
 
-@pytest.mark.parametrize(
-    "review,provider,expected",
-    [(False, "anthropic:review", None), (True, "anthropic:review", "anthropic:review"), (True, "", "fake:demo")],
-)
-def test_session_created_reports_speech_to_text_and_click_review(review, provider, expected):
+def session_created(cfg):
     from jsonschema import Draft202012Validator
 
     from skyfall.server.session import Session
@@ -160,21 +156,76 @@ def test_session_created_reports_speech_to_text_and_click_review(review, provide
 
     async def created():
         ws = WS()
-        cfg = Config(
-            provider="fake:demo", decider=HOSTED_DECIDER, stt=HOSTED_STT, review_clicks=review, review_provider=provider
-        )
         await Session(cfg, ws=ws).create({"mode": "dry-run", "modes": ["dry-run"]})
         return next(e for e in ws.sent if e["type"] == "session.created")
 
     ev = asyncio.run(created())
-    assert ev["data"]["decider"] == HOSTED_DECIDER
-    assert ev["data"]["stt"] == HOSTED_STT
-    if expected is None:
-        assert "review_provider" not in ev["data"]
-    else:
-        assert ev["data"]["review_provider"] == expected
-    assert ev["data"]["voice_local"] is False
     assert not list(Draft202012Validator(spec).iter_errors(ev)), ev
+    return ev["data"]
+
+
+@pytest.mark.parametrize(
+    "review,provider,expected",
+    [(False, "anthropic:review", None), (True, "anthropic:review", "anthropic:review"), (True, "", "fake:demo")],
+)
+def test_session_created_reports_speech_to_text_and_click_review(review, provider, expected):
+    data = session_created(
+        Config(
+            provider="fake:demo", decider=HOSTED_DECIDER, stt=HOSTED_STT, review_clicks=review, review_provider=provider
+        )
+    )
+    assert "service_origins" not in data
+    assert data["decider"] == HOSTED_DECIDER
+    assert data["stt"] == HOSTED_STT
+    if expected is None:
+        assert "review_provider" not in data
+    else:
+        assert data["review_provider"] == expected
+    assert data["voice_local"] is False
+
+
+def test_only_the_active_self_hosted_origins_are_disclosed(env):
+    env.setenv("SKYFALL_OLLAMA_BASE_URL", "https://gpu.example:11434/secret?key=private#fragment")
+    cfg = Config(
+        provider="ollama:planner",
+        decider="structured:vllm:checker",
+        stt="openai-compatible:voice",
+        review_provider="lmstudio:review",
+    )
+    cfg.base_urls.update(
+        {
+            "ollama": "http://localhost:11434",
+            "vllm": "https://[2001:db8::1]:8000/v1",
+            "lmstudio": "https://review.example/secret",
+            "nemotron": "https://unused.example",
+        }
+    )
+    expected = {
+        "ollama": "https://gpu.example:11434",
+        "vllm": "https://[2001:db8::1]:8000",
+        "openai-compatible": "http://localhost:8000",
+    }
+    assert session_created(cfg)["service_origins"] == expected
+    cfg.review_clicks = True
+    assert session_created(cfg)["service_origins"] == {**expected, "lmstudio": "https://review.example"}
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:secret@gpu.example/path",
+        "https://gpu.example:secret",
+        "https://gpu.example\\secret",
+        "https://gpu.example secret",
+        "https://gpu.example\nsecret",
+    ],
+)
+def test_invalid_service_addresses_never_reach_the_disclosure(env, url):
+    cfg = Config(provider="ollama:planner", base_urls={"ollama": url})
+    with pytest.raises(ValueError) as exc:
+        cfg.base_url("ollama")
+    assert "secret" not in str(exc.value)
+    assert "service_origins" not in session_created(cfg)
 
 
 def test_missing_key_points_the_apps_brain_at_settings(monkeypatch):

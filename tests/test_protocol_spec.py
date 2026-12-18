@@ -360,7 +360,7 @@ def swift_structs(src: str) -> dict[str, dict[str, tuple[str, bool]]]:
     out = {}
     for name, body in _blocks(src):
         fields = {}
-        for m in re.finditer(r"\bvar\s+(\w+)\s*:\s*([^\n;={]+?)\s*(\{\}|;|\n|$)", body):
+        for m in re.finditer(r"\bvar\s+(\w+)\s*:\s*([^\n;={]+?)\s*(?:=\s*nil\s*)?(\{\}|;|\n|$)", body):
             if m.group(3) == "{}":
                 continue  # computed
             typ = m.group(2).strip()
@@ -396,7 +396,7 @@ def compatible(swift: str, types: set[str] | None) -> bool:
     if types is None:
         return True
     if swift.startswith("["):
-        return "array" in types
+        return ("object" if ":" in swift else "array") in types
     js = SWIFT_JSON.get(swift, "object")
     if js is None:
         return True

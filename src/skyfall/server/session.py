@@ -484,6 +484,7 @@ class Session:
         self.platform = platform
         if data.get("app_notes") is False:
             self.app_notes = False
+        origins = egress.service_origins(self.cfg)
         await self.emit(
             "session.created",
             session=self.id,
@@ -493,6 +494,7 @@ class Session:
             # The app names every company these send data to in its disclosure,
             # including for a brain it did not start (public #1250).
             stt=self.cfg.stt,
+            **({"service_origins": origins} if origins else {}),
             **({"review_provider": self.cfg.review_provider or self.cfg.provider} if self.cfg.review_clicks else {}),
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.

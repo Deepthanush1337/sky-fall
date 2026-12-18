@@ -485,6 +485,8 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var decider: String?
     /// Effective provider when click review is enabled.
     public var review_provider: String? = nil
+    /// Self-hosted addresses as resolved by the connected brain.
+    public var service_origins: [String: String]? = nil
     /// The brain's speech-to-text spec. Absent from older brains.
     public var stt: String? = nil
     /// The brain's speech-to-text runs on this Mac (whisper-local). Absent from older brains.

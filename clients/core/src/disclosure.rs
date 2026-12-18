@@ -159,6 +159,14 @@ fn recipients_with_jobs(
     } else {
         created.stt.as_deref().map(Some)
     };
+    // A separately launched brain can have a different environment or config.
+    let service_url = |vendor: &str| {
+        created
+            .service_origins
+            .get(vendor)
+            .cloned()
+            .or_else(|| base_url(vendor))
+    };
     let jobs = [
         ("planner", created.provider.as_deref().map(Some)),
         ("safety check", created.decider.as_deref().map(Some)),
@@ -169,7 +177,7 @@ fn recipients_with_jobs(
     for (job, spec) in jobs {
         let name = match spec {
             None => "an unknown service".to_string(),
-            Some(spec) => match spec.and_then(|s| recipient(s, base_url)) {
+            Some(spec) => match spec.and_then(|s| recipient(s, &service_url)) {
                 Some(name) => name,
                 None => continue,
             },
@@ -220,10 +228,31 @@ mod tests {
             provider: Some(provider.into()),
             decider: Some(decider.into()),
             review_provider: None,
+            service_origins: Default::default(),
             stt: Some(stt.into()),
             voice_local: Some(voice_local),
             owner_proof: None,
         }
+    }
+
+    #[test]
+    fn the_connected_brains_self_hosted_addresses_take_precedence() {
+        let mut c = created("ollama:local", "structured:vllm:check", "openai-compatible:stt", false);
+        c.review_provider = Some("ollama:review".into());
+        c.service_origins = [
+            ("ollama".into(), "https://gpu.example:1234".into()),
+            ("vllm".into(), "https://[2001:db8::1]".into()),
+            ("openai-compatible".into(), "http://127.0.0.1:9000".into()),
+        ]
+        .into();
+        let local = |_: &str| Some("http://localhost".to_owned());
+        assert_eq!(
+            recipients(&c, &local),
+            ["the Ollama server at gpu.example", "the vLLM server at 2001:db8::1"]
+        );
+        assert!(line(&c, &local).contains("gpu.example (planner, click review)"));
+        c.service_origins.clear(); // older brain: use the client's environment
+        assert!(recipients(&c, &local).is_empty());
     }
 
     #[test]

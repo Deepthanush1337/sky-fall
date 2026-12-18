@@ -560,6 +560,7 @@ final class AppState: ObservableObject {
     /// Mac). A brain the app did not start can use other companies than the
     /// settings say, so the disclosure names these too (public #1250).
     @Published var brainReportsSpecs: [String] = []
+    @Published var brainServiceOrigins: [String: String] = [:]
 
     /// True only when the connected brain reported that the voice stays on
     /// this Mac: what the disclosure says, and what drops the Live model's
@@ -584,7 +585,7 @@ final class AppState: ObservableObject {
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
                               voiceLocal: voiceStaysLocal, decider: deciderSpec,
                               brainSpecs: brainReportsSpecs,
-                              baseURL: { self.brainBaseURL(vendor: $0) })
+                              baseURL: { self.brainServiceOrigins[$0] ?? self.brainBaseURL(vendor: $0) })
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
@@ -745,6 +746,7 @@ final class AppState: ObservableObject {
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
         brainReportsSpecs = []
+        brainServiceOrigins = [:]
         brainReportsDecider = nil
         // Nothing is captured or sent before the user accepted the disclosure.
         // The first look is the one exception: it captures nothing, its brain
@@ -954,6 +956,7 @@ final class AppState: ObservableObject {
             let reportsJobs = created.provider != nil || created.decider != nil
             let stt = created.voice_local == true
                 ? nil : created.stt ?? (reportsJobs ? Disclosure.unknownSpeechSpec : nil)
+            self.brainServiceOrigins = created.service_origins ?? [:]
             self.brainReportsSpecs = [created.provider, created.decider, created.review_provider, stt].compactMap { $0 }
             // The brain sends screen, text or audio to a company the user
             // has not accepted (a hand-started brain with a key in its shell,

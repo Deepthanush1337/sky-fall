@@ -381,13 +381,14 @@
         "brain": {"type": "string"},
         "provider": {"type": ["string", "null"]},
         "decider": {"type": ["string", "null"]},
+        "service_origins": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^https?://[^/?#@\\s]+$"}, "description": "Self-hosted vendor to HTTP(S) origin for active jobs. Use these addresses for disclosure before falling back to local settings."},
         "review_provider": {"type": "string", "description": "Effective click reviewer when review is enabled. Can receive the task and the unmarked frame. Absent from older brains."},
         "stt": {"type": ["string", "null"], "description": "speech-to-text spec; the app names its company in the disclosure unless voice_local"},
         "routines": {"type": "boolean", "description": "The brain accepts routines.set from this client."},
         "voice_local": {"type": "boolean", "description": "speech-to-text runs on this Mac (whisper-local); Live is refused"},
         "owner_proof": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Only to the session that proved the owner token: hex HMAC-SHA256(owner token, \"skyfall owner brain\\n\" + owner_nonce). The app sends nothing else until it checks."}
       },
-      "examples": [{"session": "s_1", "brain": "skyfall/0.2", "provider": "fake:demo", "decider": "local", "review_provider": "fake:demo", "stt": "off", "voice_local": false}]
+      "examples": [{"session": "s_1", "brain": "skyfall/0.2", "provider": "fake:demo", "decider": "local", "review_provider": "ollama:review", "service_origins": {"ollama":"https://gpu.example:11434"}, "stt": "off", "voice_local": false}]
     },
     "LabelUpdated": {
       "x-events": ["computer.label.updated"], "x-direction": "brain-to-client", "x-swift": "LabelUpdated",

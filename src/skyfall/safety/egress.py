@@ -36,13 +36,46 @@ OFFLINE_PROVIDERS = frozenset({"fake"})
 SELF_HOSTED = frozenset({"openai-compatible", "ollama", "lmstudio", "vllm", "nemotron"})
 
 
+def _server_url(cfg: Config, vendor: str) -> str:
+    url = cfg.base_url(vendor)
+    if not url and vendor == "nemotron":
+        return "http://127.0.0.1:8000/v1"  # decide/nemotron.py's default
+    return url
+
+
+def service_origins(cfg: Config) -> dict[str, str]:
+    """Self-hosted destinations for the native clients' consent prompt.
+
+    A separately launched brain can read different settings. Share only
+    origins for active jobs, never a path, query, key or unused service.
+    """
+    import httpx
+
+    specs = [cfg.provider, cfg.decider, cfg.stt]
+    if cfg.review_clicks and cfg.review_provider:
+        specs.append(cfg.review_provider)
+    origins = {}
+    for spec in specs:
+        vendor, rest = split_spec(spec)
+        if vendor == "structured":
+            vendor, _ = split_spec(rest)
+        if vendor not in SELF_HOSTED or vendor in origins:
+            continue
+        try:
+            target = httpx.URL(_server_url(cfg, vendor))
+        except (ValueError, httpx.InvalidURL):
+            # An invalid address will be rejected when the job runs.
+            continue
+        if target.host:
+            origins[vendor] = f"{target.scheme}://{target.netloc.decode('ascii')}"
+    return origins
+
+
 def _loopback_server(cfg: Config, vendor: str) -> bool:
     try:
-        url = cfg.base_url(vendor)
+        url = _server_url(cfg, vendor)
     except ValueError:
         return False
-    if not url and vendor == "nemotron":
-        url = "http://127.0.0.1:8000/v1"  # decide/nemotron.py's default
     return _is_loopback(urlsplit(url).hostname)
 
 

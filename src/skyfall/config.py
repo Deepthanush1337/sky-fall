@@ -174,6 +174,8 @@ def check_base_url(vendor: str, url: str) -> None:
         raise ValueError(f"base URL for {vendor!r} is not a valid URL") from None
     if parts.username is not None or parts.password is not None or "@" in parts.netloc:
         raise ValueError(f"base URL for {vendor!r} must not contain credentials")
+    if "\\" in parts.netloc or any(c.isspace() for c in parts.netloc) or any(ord(c) < 32 for c in url):
+        raise ValueError(f"base URL for {vendor!r} is not a valid URL")
     if parts.scheme not in ("http", "https") or not host:
         raise ValueError(f"base URL for {vendor!r} must be an http:// or https:// URL")
     cleartext_ok = os.environ.get("SKYFALL_ALLOW_CLEARTEXT_BASE_URL") == "1"

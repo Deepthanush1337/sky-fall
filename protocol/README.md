@@ -41,9 +41,11 @@ on one side and not here fails the tests.
 3. `make test-protocol`. A new optional field keeps v1; removing or renaming a
    field, or changing what a field means, needs v2 at a new path.
 
-## Click review disclosure
+## Service disclosure
 
 When click review is enabled, `session.created.review_provider` names the reviewer or the planner if it reviews its own clicks. Include this provider in the recipients shown before sharing. The reviewer receives the task and an unmarked frame. A missing field can mean review is disabled or the service predates this field.
+
+A separately launched brain may use a different server from the one in the client's settings. For self-hosted jobs, look up the vendor in `session.created.service_origins` before falling back to client settings. Include the remote hostname in the consent prompt. This optional map contains HTTP(S) origins for active jobs only, without credentials, paths, query strings or fragments. Never use it to initiate a connection.
 
 ## Rules every client keeps
 

@@ -54,6 +54,15 @@ struct BrainReportedRecipientsTests {
         #expect(state.session == nil && state.pendingText == ["open Notes"])
     }
 
+    @Test func aHandStartedBrainCanPointOllamaAtAnotherComputer() {
+        let (state, _, disclosed) = connected(SessionCreated(
+            session: "s-remote", provider: "ollama:qwen2.5vl:7b", decider: "local",
+            service_origins: ["ollama": "https://gpu.example:11434"], stt: "off", voice_local: true))
+        #expect(state.recipients(includeLive: false) == ["the Ollama server at gpu.example"])
+        #expect(!state.disclosureAccepted && state.needsDisclosure && disclosed() == 1)
+        #expect(state.session == nil && state.pendingText == ["open Notes"])
+    }
+
     @Test func speechToTextAloneIsNamed() {
         let (state, _, _) = connected(SessionCreated(
             session: "s-stt", provider: "ollama:qwen2.5vl:7b", decider: "local",
