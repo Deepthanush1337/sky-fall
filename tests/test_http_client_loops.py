@@ -8,6 +8,8 @@ httpx fails with "Event loop is closed" before sending anything.
 
 import asyncio
 import threading
+import tomllib
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from skyfall.providers._http import _origin, aclose_all, client, post_json, sse_json
@@ -27,6 +29,23 @@ class _Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+def test_user_agent_matches_the_published_series():
+    from skyfall import __version__
+
+    manifest = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    version = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]["version"]
+    assert __version__ == version
+
+    async def check():
+        try:
+            agent = client("http://localhost").headers["user-agent"]
+            assert agent == "skyfall/" + ".".join(version.split(".")[:2])
+        finally:
+            await aclose_all()
+
+    asyncio.run(check())
 
 
 def test_only_loopback_clients_ignore_environment():

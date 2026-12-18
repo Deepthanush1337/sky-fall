@@ -17,7 +17,7 @@ from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
-from .. import draw, instant
+from .. import RELEASE_SERIES, draw, instant
 from ..act.backend import make_input_backend
 from ..act.executor import Executor
 from ..act.focus import WindowsFrontApp, bring_to_front
@@ -122,7 +122,7 @@ class DesktopClient:
         nonce = secrets.token_hex(24)
         await self.send(
             "session.create",
-            client="skyfall-windows/0.3",
+            client=f"skyfall-windows/{RELEASE_SERIES}",
             platform="windows",
             modes=["dry-run", "background", "drive", "guide"],
             mode=s.mode,

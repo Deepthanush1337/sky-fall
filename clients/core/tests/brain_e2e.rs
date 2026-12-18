@@ -117,7 +117,8 @@ fn dry_run_demo_with_the_real_brain_posts_nothing() {
     let t = WsTransport::connect(&b.url, Duration::from_secs(5)).unwrap();
     let mut c = Client::new(ClientConfig::new("skyfall-test/0.1"), t, backends);
     let created = c.start(Duration::from_secs(5)).unwrap();
-    assert_eq!(created.brain, "skyfall/0.2");
+    let release = created.brain.strip_prefix("skyfall/").unwrap();
+    assert!(release.split('.').eq(env!("CARGO_PKG_VERSION").split('.').take(2)));
     run_demo(&mut c);
     let lines: Vec<&str> = c.results.iter().map(|r| r.cmd_id.as_str()).collect();
     assert!(c.results.len() >= 4, "{lines:?}");
