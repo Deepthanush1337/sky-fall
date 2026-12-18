@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>What leaves your computer with Skyfall: frames, audio, accessibility text</title>
-<meta name="description" content="Exactly what Skyfall sends, and to which model: screen frames, voice audio and accessibility text, per role and per provider (OpenAI, Anthropic, Gemini, OpenRouter, local). No telemetry.">
+<meta name="description" content="See when Skyfall shares task text, screenshots, accessibility labels or audio, how to keep inference local and where each client saves history.">
 <link rel="canonical" href="https://rushmanthnalluri.github.io/sky-fall/what-leaves-your-computer/">
 <meta name="robots" content="index, follow">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Skyfall">
 <meta property="og:title" content="What leaves your computer with Skyfall">
-<meta property="og:description" content="Frames, audio and accessibility text, per provider. Nothing else, and no telemetry.">
+<meta property="og:description" content="See when Skyfall shares task text, screenshots, accessibility labels or audio, how to keep inference local and where each client saves history.">
 <meta property="og:url" content="https://rushmanthnalluri.github.io/sky-fall/what-leaves-your-computer/">
 <meta property="og:image" content="https://rushmanthnalluri.github.io/sky-fall/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="article:modified_time" content="2026-12-15">
+<meta property="article:modified_time" content="2026-12-18">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://rushmanthnalluri.github.io/sky-fall/og.png">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -27,23 +27,47 @@
     {
       "@type": "Article",
       "headline": "What leaves your computer with Skyfall",
-      "description": "What Skyfall sends, and to which model: screen frames, voice audio and accessibility text, per role and per provider. No telemetry.",
+      "description": "See when Skyfall shares task text, screenshots, accessibility labels or audio, how to keep inference local and where each client saves history.",
       "url": "https://rushmanthnalluri.github.io/sky-fall/what-leaves-your-computer/",
       "datePublished": "2026-12-15",
-      "dateModified": "2026-12-15",
+      "dateModified": "2026-12-18",
       "image": "https://rushmanthnalluri.github.io/sky-fall/og.png",
-      "publisher": { "@type": "Organization", "name": "Skyfall", "url": "https://rushmanthnalluri.github.io/sky-fall/" },
-      "about": { "@id": "https://rushmanthnalluri.github.io/sky-fall/#app" }
+      "publisher": {
+        "@type": "Organization",
+        "name": "Skyfall",
+        "url": "https://rushmanthnalluri.github.io/sky-fall/"
+      },
+      "about": {
+        "@id": "https://rushmanthnalluri.github.io/sky-fall/#app"
+      }
     },
     {
       "@type": "FAQPage",
       "mainEntity": [
-        { "@type": "Question", "name": "Does Skyfall have telemetry?",
-          "acceptedAnswer": { "@type": "Answer", "text": "No. Skyfall sends nothing to its authors. Timing logs stay on your Mac. Data goes only to the model providers you configure." } },
-        { "@type": "Question", "name": "Can Skyfall run with nothing leaving my Mac?",
-          "acceptedAnswer": { "@type": "Answer", "text": "Yes: use a local planner model, the offline local decision model, type your requests instead of speaking, and leave Live mode off. Voice is transcribed by a speech-to-text provider, OpenAI by default." } },
-        { "@type": "Question", "name": "Where are my API keys stored?",
-          "acceptedAnswer": { "@type": "Answer", "text": "The app keeps keys in your login Keychain and passes them only to the local brain process it starts. Keys go to the provider they belong to as the request's authorization, and are never written to files or logs." } }
+        {
+          "@type": "Question",
+          "name": "Does Skyfall have telemetry?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Skyfall does not send usage telemetry to its authors. Update checks, model catalogs, downloads and websites opened by a task can still use the network."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can I try Skyfall without sharing my screen?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Run skyfall demo after installation or choose Try demo in the Windows workspace. Both use a generated image. A dry-run on a real display can still send screenshots to a model."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Where are my API keys stored?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "The Windows workspace saves keys in Credential Manager for the selected endpoint. The Mac app uses your login Keychain. The command line can read keys from the environment. Requests authenticate with the configured service, so check custom server addresses before use."
+          }
+        }
       ]
     }
   ]
@@ -69,19 +93,24 @@
 <main>
 <article class="wrap">
   <h1>What leaves your computer</h1>
-  <h2>Windows workspace</h2>
-  <p>The sample demo uses a generated frame. For your own tasks, Preview and Drive send your request and full images of the selected display to the chosen endpoint. Sensitive fields can be visible. Close private windows before you share.</p>
-  <p>Voice setup downloads the model from Hugging Face. Dictation then runs locally and produces an editable draft. With the regular mic button, you choose when to submit the draft.</p>
-  <p>On Windows, Voice Drive asks once per session. It can automatically send each spoken request and full images of the selected display to the provider shown in the prompt. Audio stays on your device. Basic scrolling, zoom and tab switching run locally. Nearby speech can trigger actions. Click Stop to end the session.</p>
-  <p>The Windows workspace keeps 20 tasks in memory until you clear them or quit. The separate command-line runner stores local task and activity logs.</p>
-  <h2>Mac app</h2>
-
   <div class="verdict">
-    <strong>Short answer</strong>
-    <p>Skyfall sends three kinds of data, and only to the model providers you pick: <b>screen frames</b>, <b>your voice</b> while you talk to it, and <b>accessibility text</b> (button and field names) of the app it works in. There is no telemetry: nothing goes to Skyfall's authors, and timing logs stay on your Mac. With a local planner, the offline decision model and typed requests, nothing leaves your machine (<a href="#local">how</a>).</p>
+    <strong>Preview can still share a screen.</strong>
+    <p>Preview and dry-run prevent clicks and keystrokes. A model can still receive your request, screenshots and app text. For a first look without sharing anything, <a href="../#install">try the offline demo</a> on a generated screen.</p>
   </div>
+  <p>Check the capture area and every model destination before starting. Close sensitive windows. Password masking depends on what apps expose through accessibility services and can miss custom controls or text inside images.</p>
 
-  <h2>The three kinds of data</h2>
+  <h2>Windows workspace</h2>
+  <p>In Preview, Guide, Background and Drive, the planner can receive task text and images of the selected display, area or app. A decision model or optional click reviewer may also receive frames. Under <b>Privacy</b>, exclude apps, mask fixed regions or scan accessible fields for common secrets. Saved rules also apply when you record a routine.</p>
+  <p>Voice setup downloads a speech model from Hugging Face. Dictation then runs locally. Review the draft before submitting it. <b>Voice Drive</b> can submit successive spoken requests after one approval, including screenshots when the planner needs them. Nearby speech can trigger actions. Click Stop or press Esc twice to end the session.</p>
+  <p>The workspace keeps up to 20 recent tasks in memory. Enable <b>Remember</b> in History to keep tasks across restarts. Windows DPAPI protects saved tasks, privacy rules and recorded routines in <code>~/.skyfall/workspace.sqlite</code>. Routines store control descriptors and placeholders. Replay uses local controls and stops if it cannot match them.</p>
+
+  <h2>Command line and Linux preview</h2>
+  <p>The Linux client normally captures the screen. Use <code>--private NAME</code> for one app. On X11 the client isolates the target’s windows. On Wayland, check the window you select in the screen-sharing dialog. Private capture limits the area a provider can receive. It still shares that area with the configured model.</p>
+  <p>Standalone <code>skyfall run</code> can save tasks and notes in <code>~/.skyfall/tasks.sqlite</code> and activity logs in <code>runs/</code>. Logs may include instructions, typed text and replies. To share timings alone, use <code>skyfall replay runs/ --summary</code>.</p>
+  <p>Use <code>skyfall run --no-history</code> with your usual task options to isolate tasks and notes in memory and skip the run log. This does not change model requests, terminal output or shell history. The Python runner has different masking capabilities from the native clients.</p>
+
+  <h2>Mac app</h2>
+  <p>Dry-run uses your actual screen. Check the destination shown in the menu bar. With Memory enabled, your requests may also include recent tasks and preferences stored in <code>~/.skyfall</code>.</p>
 
   <h3>Screen frames</h3>
   <p>JPEG images of the screen, downscaled (long edge at most 1280 px) and timestamped. The app streams them to the brain on your Mac while it is connected (up to 4 a second while the screen changes, at least one a second otherwise); the brain passes the newest one to a model once per planning turn, and to the Live model about once a second while you talk. Which area depends on the capture setting (Settings &gt; Privacy):</p>
@@ -92,19 +121,20 @@
   <p>From the command line you can also hide any app from capture with <code>--exclude-app &lt;bundle id&gt;</code>.</p>
 
   <h3>Audio</h3>
-  <p>In the app, the microphone is open only while you hold the talk shortcut (Control+Space by default). The clip goes to a speech-to-text provider, by default OpenAI (<code>gpt-4o-mini-transcribe</code>); Gemini or any OpenAI-compatible transcription server can be set instead. In Live mode (a preview, off by default) the Live model hears you continuously while Live is on.</p>
+  <p>In the app, the microphone is open only while you hold the talk shortcut (Control+Space by default). With cloud transcription, the clip goes to a speech-to-text provider, by default OpenAI (<code>gpt-4o-mini-transcribe</code>); Gemini or any OpenAI-compatible transcription server can be set instead. Choose local Whisper to transcribe on this Mac. In Live mode (a preview, off by default) the Live model hears you continuously while Live is on.</p>
 
   <h3>Accessibility text</h3>
-  <p>When a target app is set, Skyfall reads that app's accessibility tree into a numbered list of on-screen elements (role, name, a short value, position) so the model can press a button by number instead of guessing pixels. Only that app's process is read, password fields are never listed, and elements outside the captured frame are dropped, so nothing the screenshot does not show reaches a model this way. In Live mode, the <code>find</code> tool reads the target app (or, with no target, the frontmost app) to match the thing you described.</p>
+  <p>When a target app is set, Skyfall reads that app's accessibility tree into a numbered list of on-screen elements (role, name, a short value, position) so the model can press a button by number instead of guessing pixels. Only that app's process is read, and Skyfall filters protected fields and elements outside the frame. Labels and values can contain information that is hard to see in a screenshot. In Live mode, the <code>find</code> tool reads the target app (or, with no target, the frontmost app) to match the thing you described.</p>
 
   <h2>Per role</h2>
-  <p>Skyfall uses up to six model roles. Each one is a separate setting, so each can be a different provider or a local model.</p>
-  <div class="table">
+  <p>The Mac app and its local service can use different providers for different jobs. Check each enabled role. A local planner alone does not make a session local.</p>
+  <div class="table" tabindex="0" role="region" aria-label="Model roles and shared data">
   <table>
-    <thead><tr><th>Role</th><th>Default</th><th>Screen frames</th><th>Audio</th><th>Accessibility text</th></tr></thead>
+    <thead><tr><th>Role</th><th>Example service</th><th>Screen frames</th><th>Audio</th><th>Accessibility text</th></tr></thead>
     <tbody>
-      <tr><th>Planner</th><td>OpenRouter, Gemini Flash Lite</td><td>Yes</td><td>No (gets the transcript text)</td><td>Yes, with a target app</td></tr>
-      <tr><th>Decision model</th><td>OpenAI Decisions</td><td>Yes, the current frame</td><td>No</td><td>In Live mode, candidate element names for <code>find</code></td></tr>
+      <tr><th>Planner</th><td>OpenRouter</td><td>Yes</td><td>No (gets the transcript text)</td><td>Yes, with a target app</td></tr>
+      <tr><th>Click reviewer (optional)</th><td>Planner or separate model</td><td>Yes, with task text</td><td>No</td><td>No</td></tr>
+      <tr><th>Decision model</th><td>OpenAI</td><td>Yes, the current frame</td><td>No</td><td>In Live mode, candidate element names for <code>find</code></td></tr>
       <tr><th>Speech to text</th><td>OpenAI transcription</td><td>No</td><td>Yes, while you talk</td><td>No</td></tr>
       <tr><th>Live model (preview, off by default)</th><td>Gemini Live</td><td>Yes, about one per second while you talk</td><td>Yes, while Live is on</td><td>The name of the element <code>find</code> matched</td></tr>
       <tr><th>Grounder (Live <code>find</code> fallback)</th><td>Gemini Computer Use</td><td>Yes, when the accessibility list has no match</td><td>No</td><td>No</td></tr>
@@ -115,7 +145,7 @@
   <p class="muted small">The decision model can be set to <code>local</code>, offline heuristics that send nothing. The grounder can be turned off so <code>find</code> uses accessibility only.</p>
 
   <h2>Per provider</h2>
-  <div class="table">
+  <div class="table" tabindex="0" role="region" aria-label="Providers and shared data">
   <table>
     <thead><tr><th>Provider</th><th>Gets data when you use it as</th><th>Screen frames</th><th>Audio</th><th>Accessibility text</th></tr></thead>
     <tbody>
@@ -124,36 +154,29 @@
       <tr><th>Google Gemini</th><td>Planner, Gemini Live, Computer Use grounder, speech to text</td><td>Yes</td><td>Yes, for Live or speech to text</td><td>Yes, as planner</td></tr>
       <tr><th>OpenRouter</th><td>Planner (default route), decision model</td><td>Yes</td><td>No</td><td>Yes, as planner</td></tr>
       <tr><th>TypeSafe (Jev)</th><td>Decision model, only if you pick it</td><td>Yes, the current frame</td><td>No</td><td>No</td></tr>
-      <tr><th>Local: Ollama, LM Studio, vLLM</th><td>Planner</td><td colspan="3">Stays on your machine</td></tr>
+      <tr><th>Ollama, LM Studio, vLLM</th><td>Planner</td><td colspan="3">Check the server address and whether it forwards requests.</td></tr>
     </tbody>
   </table>
   </div>
 
-  <h2>What never leaves</h2>
-  <ul>
-    <li><b>Telemetry.</b> There is none. Timing logs are written locally under <code>runs/</code>.</li>
-    <li><b>Your API keys,</b> except to the provider they belong to. The app stores them in your login Keychain and hands them only to the local brain process it starts. They are never written to files or logs, and provider errors that echo a key back are scrubbed.</li>
-    <li><b>Password field values.</b> They are never read from the accessibility tree.</li>
-  </ul>
-
-  <h2 id="local">Keep everything on your Mac</h2>
+  <h2 id="local">Keep inference on this computer</h2>
   <ol>
-    <li>Pick a local planner (<code>ollama:&lt;model&gt;</code>, <code>lmstudio:&lt;model&gt;</code> or <code>vllm:&lt;model&gt;</code>).</li>
-    <li>Set the decision model to <code>local</code>.</li>
-    <li>Type your requests instead of speaking, and leave Live mode off.</li>
+    <li>Use a local vision model in Ollama, LM Studio or vLLM. Check that the server runs on this machine and handles requests locally.</li>
+    <li>Set the decision model to <code>local</code>. Disable optional reviewers, pointer services and Live mode unless you have checked their destinations too.</li>
+    <li>Type your requests or choose local speech recognition. Download the speech model before going offline.</li>
   </ol>
 
   <section class="faq">
   <h2>FAQ</h2>
   <h3>Does Skyfall have telemetry?</h3>
-  <p>No. Skyfall sends nothing to its authors. Timing logs stay on your Mac. Data goes only to the model providers you configure.</p>
-  <h3>Can Skyfall run with nothing leaving my Mac?</h3>
-  <p>Yes: use a local planner model, the offline <code>local</code> decision model, type your requests instead of speaking, and leave Live mode off. Voice is transcribed by a speech-to-text provider, OpenAI by default.</p>
+  <p>Skyfall does not send usage telemetry to its authors. Update checks, model catalogs, downloads and websites opened by a task can still use the network.</p>
+  <h3>Can I try Skyfall without sharing my screen?</h3>
+  <p>Yes. Run skyfall demo after installation or choose Try demo in the Windows workspace. Both use a generated image. A dry-run on a real display can still send screenshots to a model.</p>
   <h3>Where are my API keys stored?</h3>
-  <p>The app keeps keys in your login Keychain and passes them only to the local brain process it starts. Keys go to the provider they belong to as the request's authorization, and are never written to files or logs.</p>
+  <p>The Windows workspace saves keys in Credential Manager for the selected endpoint. The Mac app uses your login Keychain. The command line can read keys from the environment. Requests authenticate with the configured service, so check custom server addresses before use.</p>
   </section>
 
-  <p>Read the code: <a href="https://github.com/rushmanthnalluri/sky-fall">Skyfall on GitHub</a>. If something here does not match it, please open an issue.</p>
+  <p>See the <a href="https://github.com/rushmanthnalluri/sky-fall/blob/main/SECURITY.md">security guide</a> for platform limits and private vulnerability reporting.</p>
 </article>
 </main>
 

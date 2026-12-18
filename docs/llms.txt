@@ -1,14 +1,16 @@
 # Skyfall
 
-> Skyfall is an MIT-licensed desktop agent. It plans mouse and keyboard actions from a typed or spoken request.
+> Skyfall is an MIT-licensed desktop assistant. It turns a spoken or typed request into a plan of clicks and keystrokes. Preview and dry-run prevent input. They can still send task text and screen images to configured providers.
 
-- [Source and installation](https://github.com/rushmanthnalluri/sky-fall#install)
-- [Windows workspace](https://rushmanthnalluri.github.io/sky-fall/openai-skydive-alternative-windows/)
-- [Mac app](https://github.com/rushmanthnalluri/sky-fall#the-macos-app)
-- [Windows and Linux command-line clients](https://github.com/rushmanthnalluri/sky-fall/tree/main/clients)
-- [Data sharing](https://rushmanthnalluri.github.io/sky-fall/what-leaves-your-computer/)
+- [Offline demo](https://github.com/rushmanthnalluri/sky-fall#try-it-offline)
+- [Windows workspace](https://github.com/rushmanthnalluri/sky-fall#windows-desktop)
+- [Mac app](https://github.com/rushmanthnalluri/sky-fall#macos)
+- [Linux preview](https://github.com/rushmanthnalluri/sky-fall#linux)
+- [Command-line clients](https://github.com/rushmanthnalluri/sky-fall/tree/main/clients)
+- [Data sharing and storage](https://rushmanthnalluri.github.io/sky-fall/what-leaves-your-computer/)
+- [Security and platform limits](https://github.com/rushmanthnalluri/sky-fall/blob/main/SECURITY.md)
 - [Protocol](https://github.com/rushmanthnalluri/sky-fall/tree/main/protocol)
 
-The Windows workspace runs from source with the desktop extra. Offline demo uses a synthetic frame. For real tasks, Preview and Drive both share the entire chosen display with the selected model. Preview posts no input. Drive needs explicit consent for each run and stops at protected steps. Voice drafts use Whisper Small locally after model setup.
+After installation, skyfall demo runs offline on a generated screen without an API key, real display, microphone or saved history. The Windows workspace also offers Try demo. For real tasks, choose the capture scope and check every model destination, including decision, review and speech services. Local inference requires local endpoints. Hosted providers may charge for usage.
 
-The Swift menu bar app supports macOS 14 or later on Apple silicon. The headless clients have separate capabilities. Local models require a running vision-capable server. Hosted models may incur provider charges.
+The Windows workspace uses a native capture helper. The Mac menu bar app requires Apple silicon and macOS 14 or later. Headless Rust clients support dry-run, Guide and Background. They refuse Drive. The standalone Python runner supports skyfall run --no-history to isolate tasks and notes in memory and suppress run logging for one task.
