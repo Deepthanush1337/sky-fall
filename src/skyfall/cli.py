@@ -298,7 +298,7 @@ def _ping_specs(cfg: Config) -> list[str]:
 async def _ping(spec: str, cfg: Config) -> tuple[bool, str]:
     from .providers import get_provider
     from .providers.base import Message
-    from .redact import redact
+    from .redact import error_text, redact
 
     try:
         p = get_provider(spec, cfg)
@@ -314,20 +314,16 @@ async def _ping(spec: str, cfg: Config) -> tuple[bool, str]:
             return False, "FAIL no text returned within the 20-token ping limit"
         return True, f"ok  first token {first or 0:.0f} ms, total {total:.0f} ms, reply {redact(text.strip())[:20]!r}"
     except Exception as exc:
-        return False, f"FAIL {type(exc).__name__}: {redact(str(exc))[:160]}"
+        return False, f"FAIL {error_text(exc, limit=160)}"
 
 
 def _is_loopback(url: str) -> bool:
-    import ipaddress
-    from urllib.parse import urlparse
+    from urllib.parse import urlsplit
 
-    host = (urlparse(url).hostname or "").strip().lower()
-    if host in {"localhost", "::1"} or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    from .config import _is_loopback as loopback_host
+
+    host = urlsplit(url).hostname or ""
+    return loopback_host(host) or host.endswith(".localhost")
 
 
 def _local_server_status(r, url: str) -> str:
@@ -350,6 +346,8 @@ def _local_server_status(r, url: str) -> str:
 async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
     import httpx
 
+    from .providers._http import endpoint, endpoint_label
+
     out = []
     # Loopback servers skip HTTP(S)_PROXY: a proxy cannot reach this Mac's localhost.
     async with (
@@ -367,11 +365,12 @@ async def _local_servers(cfg: Config, transport=None) -> list[tuple[str, str]]:
             # to that vendor's configured address only.
             key = cfg.api_key(vendor)
             headers = {"authorization": f"Bearer {key}"} if key else None
+            label = endpoint_label(url)
             try:
-                r = await c.get(f"{url}/models", headers=headers)
-                out.append((vendor, _local_server_status(r, url)))
+                r = await c.get(endpoint(url, "/models"), headers=headers)
+                out.append((vendor, _local_server_status(r, label)))
             except Exception:
-                out.append((vendor, f"not running ({url})"))
+                out.append((vendor, f"not running ({label})"))
     return out
 
 
@@ -603,9 +602,11 @@ def _model_fixes(
             fix += f" This is only for a brain you start in this terminal: Skyfall.app uses {app_name}."
         fixes.append(fix)
     elif vendor in LOCAL_SERVERS and vendor not in local_up:
+        from .providers._http import endpoint_label
+
         name, start = LOCAL_SERVERS[vendor]
         try:
-            where = f" at {cfg.base_url(vendor)}"
+            where = f" at {endpoint_label(cfg.base_url(vendor))}"
         except ValueError:
             where = ""
         alt = next((f"--provider {v}:<model>" for v in LOCAL_SERVERS if v in local_up), None)
@@ -694,8 +695,11 @@ def voice_check(cfg: Config, probe=None) -> tuple[str, str | None]:
         status = "ready" if issue is None else "not ready"
         return f"{cfg.stt}, audio stays on this device: {status}{lang}", issue
     if vendor != LOCAL_VENDOR:
+        from .providers._http import endpoint_label
+
         try:
-            where = "sent to " + (cfg.base_url(vendor) or vendor)
+            base_url = cfg.base_url(vendor)
+            where = "sent to " + (endpoint_label(base_url) if base_url else vendor)
         except ValueError as exc:
             return f"{cfg.stt}, invalid endpoint", f"Check the speech-to-text URL: {exc}"
         key = _key_vendor(cfg.stt)

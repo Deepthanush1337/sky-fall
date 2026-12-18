@@ -46,6 +46,26 @@ def _origin(url: str) -> str:
     return f"{target.scheme}://{target.netloc.decode('ascii')}"
 
 
+def endpoint_label(base_url: str) -> str:
+    """Show only the origin and a conventional API prefix in diagnostics."""
+    try:
+        url = httpx.URL(base_url)
+        if not url.host or url.scheme not in ("http", "https"):
+            return "invalid endpoint"
+        prefix = url.path if url.path in {"/v1", "/v1beta", "/api/v1"} else ""
+        return f"{url.scheme}://{url.netloc.decode('ascii')}{prefix}"
+    except (ValueError, httpx.InvalidURL):
+        return "invalid endpoint"
+
+
+def endpoint(base_url: str, suffix: str) -> str:
+    """Append a fixed API path before the query, preserving escaped segments."""
+    url = httpx.URL(base_url)
+    path = url.raw_path.partition(b"?")[0].rstrip(b"/")
+    query = b"?" + url.query if url.query else b""
+    return str(url.copy_with(raw_path=path + suffix.encode("ascii") + query, fragment=None))
+
+
 def client(base_url: str = "") -> httpx.AsyncClient:
     """One pooled client per base URL and event loop so TLS sessions are reused."""
     loop = asyncio.get_running_loop()

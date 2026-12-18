@@ -76,9 +76,9 @@ class OpenRouterProvider(OpenAICompatibleProvider):
 
 async def list_models(base_url: str = "https://openrouter.ai/api/v1") -> list[dict]:
     """Public model list (no key needed)."""
-    from ._http import client
+    from ._http import client, endpoint
 
-    resp = await client(base_url).get(f"{base_url}/models")
+    resp = await client(base_url).get(endpoint(base_url, "/models"))
     resp.raise_for_status()
     return resp.json().get("data", [])
 

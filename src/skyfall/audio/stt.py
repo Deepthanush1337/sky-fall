@@ -31,7 +31,7 @@ from typing import Protocol
 import httpx
 
 from ..config import Config, split_spec
-from ..providers._http import _safe_error_text, client
+from ..providers._http import _safe_error_text, client, endpoint, endpoint_label
 from .local_speech import LocalSpeechError, LocalTranscription, is_local
 
 LOCAL_VENDOR = "whisper-local"
@@ -148,7 +148,7 @@ class OpenAITranscription:
         data = self.form()
         self.last_request = data
         resp = await client(self.base_url).post(
-            f"{self.base_url}/audio/transcriptions",
+            endpoint(self.base_url, "/audio/transcriptions"),
             headers={"authorization": f"Bearer {self._key}"} if self._key else {},
             data=data,
             files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
@@ -245,16 +245,7 @@ def loopback_url(url: str) -> str:
 
 def local_server_label(base_url: str) -> str:
     """Keep private paths and query parameters out of diagnostics."""
-    url = httpx.URL(loopback_url(base_url))
-    return str(url.copy_with(path="/v1" if url.path == "/v1" else "/", query=None, fragment=None)).rstrip("/")
-
-
-def _local_endpoint(base_url: str, suffix: str) -> httpx.URL:
-    # Insert the endpoint before any query string. Preserve encoded path segments.
-    url = httpx.URL(base_url)
-    path = url.raw_path.partition(b"?")[0].rstrip(b"/")
-    query = b"?" + url.query if url.query else b""
-    return url.copy_with(raw_path=path + suffix.encode("ascii") + query, fragment=None)
+    return endpoint_label(loopback_url(base_url))
 
 
 class LocalWhisper(OpenAITranscription):
@@ -284,7 +275,7 @@ class LocalWhisper(OpenAITranscription):
         data = self.form()
         self.last_request = data
         wav = pcm_to_wav(resample(pcm, rate, LOCAL_RATE), LOCAL_RATE)
-        url = _local_endpoint(self.base_url, "/audio/transcriptions")
+        url = endpoint(self.base_url, "/audio/transcriptions")
         try:
             async with self._client() as c:
                 resp = await c.post(url, data=data, files={"file": ("audio.wav", wav, "audio/wav")})
@@ -332,7 +323,7 @@ async def probe_local(base_url: str, timeout_s: float = 1.0) -> str:
     label = local_server_label(base)
     origin = str(httpx.URL(base).copy_with(path="/", query=None, fragment=None))
     async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=timeout_s) as c:
-        for url in (_local_endpoint(base, "/models"), origin):
+        for url in (endpoint(base, "/models"), origin):
             try:
                 r = await c.get(url)
             except httpx.TransportError:

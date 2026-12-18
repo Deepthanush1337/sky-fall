@@ -19,7 +19,7 @@ from typing import Any, AsyncIterator, Sequence
 
 from ..commands import quote
 from ..redact import redact_provider_text
-from ._http import sse_json
+from ._http import endpoint, sse_json
 from .base import Frame, Message, ProviderError, StreamTiming, ToolSpec
 from .openai_compatible import OpenAICompatibleProvider
 
@@ -99,7 +99,7 @@ class VercelProvider(OpenAICompatibleProvider):
         self.timing = StreamTiming()
         calls: dict[int, dict[str, str]] = {}  # index -> {"name", "arguments"}
         async for ev in sse_json(
-            f"{self.base_url}/chat/completions",
+            endpoint(self.base_url, "/chat/completions"),
             headers=self.headers(),
             payload=self.request(messages, images, tools, max_tokens),
             timing=self.timing,
