@@ -483,6 +483,8 @@ public struct SessionCreated: Codable, Equatable, Sendable {
     public var brain: String?
     public var provider: String?
     public var decider: String?
+    /// Effective provider when click review is enabled.
+    public var review_provider: String? = nil
     /// The brain's speech-to-text spec. Absent from older brains.
     public var stt: String? = nil
     /// The brain's speech-to-text runs on this Mac (whisper-local). Absent from older brains.

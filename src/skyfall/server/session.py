@@ -493,6 +493,7 @@ class Session:
             # The app names every company these send data to in its disclosure,
             # including for a brain it did not start (public #1250).
             stt=self.cfg.stt,
+            **({"review_provider": self.cfg.review_provider or self.cfg.provider} if self.cfg.review_clicks else {}),
             # Speech-to-text runs on this Mac (whisper-local): the app says
             # "your voice stays on this Mac" only when its brain reports this.
             voice_local=voice_stays_local(self.cfg),

@@ -1,5 +1,5 @@
 //! Which hosted services the brain sends the screen, text or audio to, read
-//! from its `session.created` (provider, decider, stt), so the client says it
+//! from its `session.created` (provider, decider, review_provider, stt), so the client says it
 //! at the start of every run, as the Mac app's disclosure does. A brain can
 //! use a company because its key is in the shell it was started from; this
 //! line is where the user sees that.
@@ -147,7 +147,7 @@ pub fn env_base_url(vendor: &str) -> Option<String> {
 }
 
 /// Who receives what: each hosted service with the brain's jobs that send
-/// to it, in the order planner, safety check, speech-to-text.
+/// to it, in the order planner, safety check, click review, speech-to-text.
 fn recipients_with_jobs(
     created: &SessionCreated,
     base_url: &dyn Fn(&str) -> Option<String>,
@@ -162,6 +162,7 @@ fn recipients_with_jobs(
     let jobs = [
         ("planner", created.provider.as_deref().map(Some)),
         ("safety check", created.decider.as_deref().map(Some)),
+        ("click review", Some(created.review_provider.as_deref())),
         ("speech-to-text", stt),
     ];
     let mut to: Vec<(String, Vec<&'static str>)> = Vec::new();
@@ -218,10 +219,24 @@ mod tests {
             brain: "skyfall/0.2".into(),
             provider: Some(provider.into()),
             decider: Some(decider.into()),
+            review_provider: None,
             stt: Some(stt.into()),
             voice_local: Some(voice_local),
             owner_proof: None,
         }
+    }
+
+    #[test]
+    fn the_click_reviewer_is_named_and_included_in_consent() {
+        let mut c = created("ollama:local", "local", "off", true);
+        c.review_provider = Some("anthropic:review".into());
+        assert_eq!(recipients(&c, &none), ["Anthropic"]);
+        assert!(line(&c, &none).contains("Anthropic (click review)"));
+        c.provider = Some("anthropic:planner".into());
+        assert_eq!(recipients(&c, &none), ["Anthropic"]);
+        assert!(line(&c, &none).contains("Anthropic (planner, click review)"));
+        c.review_provider = Some("ollama:review".into());
+        assert!(!line(&c, &none).contains("click review"));
     }
 
     #[test]

@@ -140,7 +140,11 @@ def test_the_linux_appimage_starts_its_brain_with_only_named_hosted():
     assert 'brain) shift; brain "$@" ;;' in code  # `Skyfall.AppImage brain` by hand: unchanged
 
 
-def test_session_created_reports_speech_to_text():
+@pytest.mark.parametrize(
+    "review,provider,expected",
+    [(False, "anthropic:review", None), (True, "anthropic:review", "anthropic:review"), (True, "", "fake:demo")],
+)
+def test_session_created_reports_speech_to_text_and_click_review(review, provider, expected):
     from jsonschema import Draft202012Validator
 
     from skyfall.server.session import Session
@@ -156,13 +160,19 @@ def test_session_created_reports_speech_to_text():
 
     async def created():
         ws = WS()
-        cfg = Config(provider="fake:demo", decider=HOSTED_DECIDER, stt=HOSTED_STT)
+        cfg = Config(
+            provider="fake:demo", decider=HOSTED_DECIDER, stt=HOSTED_STT, review_clicks=review, review_provider=provider
+        )
         await Session(cfg, ws=ws).create({"mode": "dry-run", "modes": ["dry-run"]})
         return next(e for e in ws.sent if e["type"] == "session.created")
 
     ev = asyncio.run(created())
     assert ev["data"]["decider"] == HOSTED_DECIDER
     assert ev["data"]["stt"] == HOSTED_STT
+    if expected is None:
+        assert "review_provider" not in ev["data"]
+    else:
+        assert ev["data"]["review_provider"] == expected
     assert ev["data"]["voice_local"] is False
     assert not list(Draft202012Validator(spec).iter_errors(ev)), ev
 

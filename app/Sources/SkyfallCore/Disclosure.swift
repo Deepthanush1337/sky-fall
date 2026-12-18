@@ -101,7 +101,7 @@ public enum Disclosure {
     /// named with its key saved: the safety check still uses it.
     /// `decider`: the brain's safety checker spec (`gemini-decision:...`),
     /// named by its company (`deciderCompany`).
-    /// `brainSpecs`: the planner, safety check and speech-to-text the
+    /// `brainSpecs`: the planner, safety check, click reviewer and speech-to-text the
     /// connected brain reported (`session.created`), named with `recipient`.
     /// A brain the app did not start can use other companies than the app's
     /// settings say (a key in the shell it was started from).

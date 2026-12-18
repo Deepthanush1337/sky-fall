@@ -954,7 +954,7 @@ final class AppState: ObservableObject {
             let reportsJobs = created.provider != nil || created.decider != nil
             let stt = created.voice_local == true
                 ? nil : created.stt ?? (reportsJobs ? Disclosure.unknownSpeechSpec : nil)
-            self.brainReportsSpecs = [created.provider, created.decider, stt].compactMap { $0 }
+            self.brainReportsSpecs = [created.provider, created.decider, created.review_provider, stt].compactMap { $0 }
             // The brain sends screen, text or audio to a company the user
             // has not accepted (a hand-started brain with a key in its shell,
             // or a safety checker set outside the config file the app reads):

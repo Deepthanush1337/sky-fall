@@ -45,6 +45,15 @@ struct BrainReportedRecipientsTests {
         #expect(state.consent.covers(["OpenAI"]))
     }
 
+    @Test func aSeparateClickReviewerNeedsConsentBeforeSharing() {
+        let (state, _, disclosed) = connected(SessionCreated(
+            session: "s-review", provider: "ollama:qwen2.5vl:7b", decider: "local",
+            review_provider: "anthropic:review", stt: "off", voice_local: true))
+        #expect(state.recipients(includeLive: false) == ["Anthropic"])
+        #expect(!state.disclosureAccepted && state.needsDisclosure && disclosed() == 1)
+        #expect(state.session == nil && state.pendingText == ["open Notes"])
+    }
+
     @Test func speechToTextAloneIsNamed() {
         let (state, _, _) = connected(SessionCreated(
             session: "s-stt", provider: "ollama:qwen2.5vl:7b", decider: "local",
