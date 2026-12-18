@@ -106,7 +106,7 @@
 
   <h2>Command line and Linux preview</h2>
   <p>The Linux client normally captures the screen. Use <code>--private NAME</code> for one app. On X11 the client isolates the target’s windows. On Wayland, check the window you select in the screen-sharing dialog. Private capture limits the area a provider can receive. It still shares that area with the configured model.</p>
-  <p>Standalone <code>skyfall run</code> can save tasks and notes in <code>~/.skyfall/tasks.sqlite</code> and activity logs in <code>runs/</code>. Logs may include instructions, typed text and replies. To share timings alone, use <code>skyfall replay runs/ --summary</code>.</p>
+  <p>Standalone <code>skyfall run</code> can save tasks and notes in <code>~/.skyfall/tasks.sqlite</code> and activity logs in <code>runs/</code>. Run <code>skyfall history</code> to check saved task IDs, statuses and times without displaying the titles. Logs may include instructions, typed text and replies. To share timings alone, use <code>skyfall replay runs/ --summary</code>.</p>
   <p>Use <code>skyfall run --no-history</code> with your usual task options to isolate tasks and notes in memory and skip the run log. This does not change model requests, terminal output or shell history. The Python runner has different masking capabilities from the native clients.</p>
 
   <h2>Mac app</h2>

@@ -197,6 +197,8 @@ Activate the environment with `.\.venv\Scripts\Activate.ps1` in PowerShell or `s
 | `skyfall doctor --strict` | Exit code 1 when the report lists fixes, including voice setup, data directory permissions and damaged local stores. Plain `doctor` keeps its informational exit status. |
 | `skyfall doctor --ping-spec gemini:YOUR_MODEL_ID` | Send a short text request to one model. Repeat `--ping-spec` for more models. |
 | `skyfall doctor --ping` | Try the default text probes for providers with keys. Provider charges may apply to either kind of ping. |
+| `skyfall history` | Inspect the ten most recently updated CLI tasks, newest first. Shows IDs, statuses and UTC times without task text. |
+| `skyfall history --status queued --limit 5 --json` | List up to five queued tasks for a script. Filter by `active`, `queued` or `done` and choose a limit from 1 to 100. |
 | `skyfall replay runs/ --summary` | Print timing statistics for the most recently modified log. A partial final record produces a warning and exit code 1. |
 
 **Windows and macOS** can also run a one-shot task from the terminal. With a local [Ollama](https://ollama.com/) server and the `gemma3:4b` vision model already loaded, try the following on a non-sensitive display.
@@ -373,6 +375,8 @@ The desktop apps show the selected provider and capture scope. The CLI uses your
 | Accessibility text | Foreground/active target metadata; password fields and masked secret text excluded | Bound target process only; passwords excluded |
 
 To keep inference local, check that every enabled endpoint is on your computer, including custom base URLs. Choose a local vision server, `--decider local` and [local speech](#voice-that-stays-on-this-computer). Model downloads, update checks and websites opened by tasks can still use the network.
+
+**Inspect local history.** Run `skyfall history --titles` on a private terminal to see task names. Titles can contain sensitive information. The command reads the standalone CLI database without sending requests or opening a screen session. It omits notes, Windows workspace records and JSONL logs.
 
 **Skip saved history for one task.** Add `--no-history` to `skyfall run` to keep tasks and notes in memory and skip the JSONL log. The run cannot see previous tasks or change their status. This option also works with voice input. It leaves provider requests, terminal output and shell history unchanged. Do not combine it with `--runs-dir`.
 
