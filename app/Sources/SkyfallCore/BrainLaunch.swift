@@ -1,4 +1,6 @@
+#if !os(Linux)
 import CryptoKit
+#endif
 import Foundation
 
 /// Pure logic for starting the local brain from the app: which provider spec,
@@ -130,6 +132,7 @@ public enum BrainLaunch {
         case brain = "skyfall owner brain\n"
     }
 
+    #if !os(Linux)
     /// hex HMAC-SHA256(token, role + nonce). The token never crosses the
     /// socket: the app sends a fresh nonce and its proof in session.create,
     /// and opens nothing to a brain whose session.created lacks the brain's.
@@ -138,6 +141,7 @@ public enum BrainLaunch {
                                                   using: SymmetricKey(data: Data(token.utf8)))
         return mac.map { String(format: "%02x", $0) }.joined()
     }
+    #endif
 
     /// What the app says when another program holds the port of the brain it
     /// would start. That program gets no session.

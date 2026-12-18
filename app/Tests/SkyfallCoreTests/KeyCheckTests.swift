@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Credentials in a URL, written in pieces so the export leak scan does not read them as an email.
 private let at = "@"

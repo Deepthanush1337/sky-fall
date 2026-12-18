@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 // Pure geometry and state for drawings (docs/draw.md). Global coordinates are

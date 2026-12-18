@@ -434,6 +434,8 @@ python -m pytest tests/test_cli_demo.py tests/test_doctor_ping.py tests/test_rep
 python -m pytest -p no:cacheprovider
 ```
 
+On Linux with Swift 6+, run `make ci-swift` to test the [portable Swift core](CONTRIBUTING.md#swift-tests-on-linux-and-macos), including the shared protocol and disclosure rules. The same command runs the full Swift suite on macOS.
+
 The tests use simulated input and capture. Check the [hardware smoke checklist](docs/SMOKE_CHECKLIST.md) and [audit](AUDIT.md) for platform-specific verification. For a bug report, include the OS, Skyfall version, mode and a minimal task with fictional data. Report security issues [privately](SECURITY.md).
 
 ## License

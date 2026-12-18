@@ -22,6 +22,18 @@ py -3.12 -m venv .venv
 
 Keep Win32 calls behind platform checks. Test event encoding with a fake dispatcher, use synthetic frames, and bind local test servers to loopback only. The Swift app builds on macOS only.
 
+### Swift tests on Linux and macOS
+
+With [Swift 6 or newer](https://www.swift.org/install/) you can run the portable Swift tests from the repository root on Linux. No API keys, Python environment or desktop session are needed.
+
+```sh
+make ci-swift
+app/scripts/test.sh --filter DisclosureTests
+app/scripts/test.sh --filter ProtocolSpecTests
+```
+
+Linux builds the portable parts of `SkyfallCore`, including the command parser, protocol, disclosure, screen geometry and safety rules. The macOS build also covers app and client integration, account sign-in, authenticated launch, capture timestamps and signed updates. Run `make ci-swift` on macOS for the complete suite. The Linux Rust client still builds with Cargo.
+
 ## The merge gate: `make ci`
 
 Nothing merges unless `make ci` passes. CI runs the same targets, one job per
@@ -34,7 +46,7 @@ cargo commands). It stops at the first problem:
 | Schema | `make ci-schema` | the protocol schema is valid, its examples validate, the brain's frames match it |
 | Python | `make ci-python` | every test, with line coverage at or above the floor in the Makefile (macOS) |
 | Rust | `make ci-rust` | `cargo clippy -D warnings` (also for the Windows backends), every client test |
-| Swift | `make ci-swift` | `swift build` and `swift test` (macOS only) |
+| Swift | `make ci-swift` | Full build and tests on macOS, portable core tests on Linux when Swift 6+ is installed |
 | Security | `make ci-security` | gitleaks on the full history; pip-audit on every pin and lock; cargo-deny (advisories, licenses, crates.io only); actionlint, zizmor and the workflow policy; the leak scan |
 
 `make fmt` formats Python and Rust and applies the safe lint fixes. The tools

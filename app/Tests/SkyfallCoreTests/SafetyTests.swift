@@ -10,10 +10,12 @@ import Testing
         let clock = SessionClock(startNanos: start)
         #expect(clock.at(uptimeNanos: start + 1_500_000_000) == 1.5)
         #expect(clock.at(uptimeNanos: start - 1) == nil)
+        #if canImport(Darwin)
         let before = clock.now()
         let captured = try #require(clock.at(hostTicks: mach_absolute_time()))
         let after = clock.now()
         #expect(captured >= before - 0.001 && captured <= after + 0.001)
+        #endif
     }
 
     @Test func escapeTwiceWithinOneSecond() {

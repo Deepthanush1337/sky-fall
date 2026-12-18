@@ -6,6 +6,24 @@ import PackageDescription
 
 let v5: [SwiftSetting] = [.swiftLanguageMode(.v5)]
 
+#if os(Linux)
+// Exercise the portable core on Linux without any desktop framework.
+// Agent sign-in uses Darwin process APIs and update installation verifies
+// macOS code signatures. Both still build and run in the full macOS suite.
+let package = Package(
+    name: "Skyfall",
+    targets: [
+        .target(
+            name: "SkyfallCore",
+            exclude: ["AgentAccounts.swift", "UpdateInstall.swift"],
+            swiftSettings: v5),
+        .testTarget(
+            name: "SkyfallCoreTests", dependencies: ["SkyfallCore"],
+            exclude: ["AgentAccountsTests.swift", "UpdateInstallTests.swift"],
+            swiftSettings: v5),
+    ]
+)
+#else
 // With Command Line Tools only, swift-testing's Testing.framework lives outside
 // the default search path. Add it only when xcode-select points at Command Line
 // Tools and the framework is present (no-op under full Xcode).
@@ -81,3 +99,4 @@ let package = Package(
             swiftSettings: testSwift, linkerSettings: testLink),
     ]
 )
+#endif

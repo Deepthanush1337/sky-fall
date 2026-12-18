@@ -264,7 +264,10 @@ ci-swift-lint:
 ci-swift: ci-swift-lint
 	@if [ "$$(uname -s)" = Darwin ]; then \
 		swift build --package-path app && app/scripts/test.sh; \
-	else echo "swift: macOS only, skipped on $$(uname -s)"; fi
+	elif [ "$$(uname -s)" = Linux ] && command -v swift >/dev/null && swift --version | grep -Eq 'Swift version ([6-9]|[1-9][0-9]+)\.'; then \
+		echo "Swift on Linux: testing the portable SkyfallCore targets"; \
+		app/scripts/test.sh --jobs 2; \
+	else echo "Swift tests skipped. Use macOS or install Swift 6+ on Linux."; fi
 
 ci-security: ci-secrets ci-deps ci-workflows ci-leaks ci-conflicts
 

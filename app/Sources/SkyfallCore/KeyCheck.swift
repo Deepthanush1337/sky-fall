@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Checks a pasted API key before it is saved to the Keychain: one free
 /// request that lists models or describes the key. No screenshot, no prompt,
