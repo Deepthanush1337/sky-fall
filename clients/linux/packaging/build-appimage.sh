@@ -105,5 +105,10 @@ chmod +x "$TOOL_PATH"
 # --appimage-extract-and-run: no FUSE needed on build machines.
 ARCH=x86_64 "$TOOL_PATH" --appimage-extract-and-run --runtime-file "$RUNTIME_PATH" --no-appstream \
   "$APPDIR" "$OUT/Skyfall-x86_64.AppImage"
-sha256sum "$OUT/Skyfall-x86_64.AppImage"
+# Exercise the shipped launcher and its Python, without FUSE, a display,
+# model access or a user configuration. Keep the output for build diagnostics.
+image="$OUT/Skyfall-x86_64.AppImage"
+echo "Checking the offline demo inside the AppImage"
+APPIMAGE_EXTRACT_AND_RUN=1 "$image" demo
+sha256sum "$image"
 echo "built $OUT/Skyfall-x86_64.AppImage (not published)"

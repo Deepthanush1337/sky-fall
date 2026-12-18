@@ -46,4 +46,5 @@ Run this checklist on real hardware before cutting a release build. Automated un
 
 1. Run `clients/linux/scripts/e2e.sh` (X11 + Xvfb + AT-SPI + GTK windows) and `make check-linux`.
 2. On a real Wayland session, test `ScreenCast` + `RemoteDesktop` + `GlobalShortcuts` portals (`--features pipewire`).
-3. Build `make appimage-linux` and verify `dist/Skyfall-linux-x86_64.AppImage --fake` runs with no host-path leaks.
+3. Build `make appimage-linux`. With no service running, check that `dist/Skyfall-linux-x86_64.AppImage demo` reaches `result: done` without a screen-sharing prompt. Try `demo --runs-dir demo-runs` followed by `replay demo-runs --summary` and verify the summary omits task text.
+4. Verify `dist/Skyfall-linux-x86_64.AppImage --fake` completes a connection check without sending a screen. Confirm the build reports no host paths in the shipped Skyfall files.

@@ -152,6 +152,18 @@ cargo run --locked --manifest-path clients/Cargo.toml -p skyfall-linux -- --fake
 
 Headless clients support `dry-run` (default), `background`, and `guide` modes and refuse `drive`. Full X11/Wayland backend details and hardware test limits are documented in [clients/README.md#linux-client](clients/README.md#linux-client).
 
+#### Linux AppImage
+
+After [building the AppImage](#build-installers-from-source), you can run these commands without a desktop session or a separate Python installation. The demo uses a generated screen. The second command saves a sample log for replay.
+
+```bash
+./dist/Skyfall-linux-x86_64.AppImage --help
+./dist/Skyfall-linux-x86_64.AppImage demo --runs-dir demo-runs
+./dist/Skyfall-linux-x86_64.AppImage replay demo-runs --summary
+```
+
+If FUSE is unavailable, set `APPIMAGE_EXTRACT_AND_RUN=1` for the command. Use `client --help` for native client flags. Real Wayland capture needs the host PipeWire library and screen-sharing portal.
+
 ### Build installers from source
 
 - **Windows MSI:** `make msi-windows` (or `.\scripts\build_windows.ps1`) packages the Qt workspace, `skyfall-windows.exe`, `skyfall-surface.exe`, hash-locked wheels (`scripts/brain-lock-windows.txt`), local-stt dependencies, and signed embeddable Python into `dist/Skyfall-windows-x64.msi`.

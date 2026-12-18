@@ -3,6 +3,7 @@
 #
 #   Skyfall.AppImage [client flags]   start the brain on 127.0.0.1:8765 if
 #                                      none is running, then the client
+#   Skyfall.AppImage demo             offline sample without PipeWire or a brain service
 #   Skyfall.AppImage brain [flags]    run only the brain (loopback)
 #   Skyfall.AppImage client [flags]   run only the client
 #
@@ -53,6 +54,24 @@ need_pipewire() {
 }
 
 case "${1:-}" in
+  --help|-h)
+    cat <<'HELP'
+Usage: Skyfall.AppImage [command] [options]
+
+  demo            Try the offline planner on a generated screen.
+  history         Inspect local CLI tasks without displaying titles by default.
+  replay PATH     Read a JSONL run log. Add --summary for timings only.
+  doctor          Check setup. Configured services may be contacted.
+  brain           Run the local service only.
+  client          Connect to an existing service. See client --help.
+  --version       Show the bundled Skyfall version.
+
+With client flags alone, Skyfall starts a local service if needed.
+Without --text it only checks the connection. Dry-run prevents input
+but can still share screenshots with the chosen model.
+HELP
+    exit 0 ;;
+  demo|history|replay|doctor|--version) exec "$PY" -I -m skyfall "$@" ;;
   brain) shift; brain "$@" ;;
   client) shift; need_pipewire; exec "$CLIENT" "$@" ;;
 esac

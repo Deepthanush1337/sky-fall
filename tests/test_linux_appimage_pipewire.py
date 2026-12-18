@@ -18,6 +18,7 @@ APP_RUN = ROOT / "clients/linux/packaging/AppRun"
 # the port probe says no brain is running; starting a brain is recorded.
 PYTHON = """#!/bin/sh
 case "$*" in
+  "-I -m skyfall "*) printf '%s\\n' "$@" >"$TEST_DIR/command" ;;
   *ctypes*) [ -n "${TEST_PIPEWIRE:-}" ] ;;
   *skyfall.cli*) touch "$TEST_DIR/brain.started" ;;
   *) exit 1 ;;
@@ -91,3 +92,27 @@ def test_the_brain_alone_does_not_need_libpipewire(appdir):
 def test_the_build_marks_a_pipewire_client():
     script = (ROOT / "clients/linux/packaging/build-appimage.sh").read_text()
     assert 'usr/share/skyfall/needs-libpipewire"' in script
+
+
+def test_help_describes_the_offline_demo_without_loading_desktop_libraries(appdir):
+    done = run(appdir, "--help")
+    assert done.returncode == 0 and "demo" in done.stdout and "client --help" in done.stdout
+    assert not done.stderr
+    assert not (appdir / "client.started").exists() and not (appdir / "brain.started").exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("demo", "--runs-dir", "logs with spaces"),
+        ("replay", "logs with spaces", "--summary"),
+        ("history", "--json"),
+        ("doctor", "--strict"),
+        ("--version",),
+    ],
+)
+def test_bundled_commands_use_isolated_python_without_a_server_or_pipewire(appdir, args):
+    done = run(appdir, *args)
+    assert done.returncode == 0, done.stderr
+    assert (appdir / "command").read_text().splitlines() == ["-I", "-m", "skyfall", *args]
+    assert not (appdir / "client.started").exists() and not (appdir / "brain.started").exists()
