@@ -38,6 +38,7 @@ import json
 import ssl
 import time
 from io import BytesIO
+from urllib.parse import urlsplit, urlunsplit
 from typing import Any, AsyncIterator, Callable, Sequence
 
 import certifi
@@ -60,13 +61,14 @@ TEXT_TURN_MODELS = ("gemini-live-1",)  # duplex models take no text turns
 
 
 def ws_url(base_url: str) -> str:
-    base = (base_url or DEFAULT_BASE_URL).rstrip("/")
-    if base.startswith(("ws://", "wss://")) and base.endswith("/interactions/live"):
-        return base
-    scheme, rest = base.split("://", 1) if "://" in base else ("https", base)
-    host, _, path = rest.partition("/")
+    base = base_url or DEFAULT_BASE_URL
+    parsed = urlsplit(base if "://" in base else "https://" + base)
+    path = parsed.path.rstrip("/")
+    if parsed.scheme in {"ws", "wss"} and path.endswith("/interactions/live"):
+        return parsed._replace(path=path, fragment="").geturl()
     version = next((p for p in path.split("/") if p.startswith("v")), "v1beta")
-    return f"{'ws' if scheme in ('http', 'ws') else 'wss'}://{host}/{version}/interactions/live"
+    scheme = "ws" if parsed.scheme in ("http", "ws") else "wss"
+    return urlunsplit((scheme, parsed.netloc, f"/{version}/interactions/live", parsed.query, ""))
 
 
 def create_event(

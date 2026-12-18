@@ -14,13 +14,13 @@ import base64
 import json
 import ssl
 from typing import Any, AsyncIterator, Sequence
-from urllib.parse import urlencode
 
 import certifi
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
 from ..config import ws_proxy
+from ..providers._http import realtime_url
 from ..providers.base import ProviderError
 from ..types import Frame, ToolSpec
 from .base import LiveEvent, Usage
@@ -69,7 +69,7 @@ class OpenAIRealtimeBackend:
         self.model = model
         self.name = f"{self.vendor}-realtime:{model}"
         self._key = api_key
-        self.base_url = base_url.rstrip("/")
+        self.base_url = base_url
         self.silence_ms = silence_ms
         self.speak = speak
         self.transcribe = transcribe
@@ -84,7 +84,7 @@ class OpenAIRealtimeBackend:
         self._last_audio = 0
 
     def url(self) -> str:
-        return self.base_url.replace("https://", "wss://", 1) + "/realtime?" + urlencode({"model": self.model})
+        return realtime_url(self.base_url, self.model)
 
     def session_update(self, system: str, tools: Sequence[ToolSpec]) -> dict:
         audio_in: dict[str, Any] = {
@@ -115,7 +115,7 @@ class OpenAIRealtimeBackend:
         url = self.url()
         self._cm = connect(
             url,
-            ssl=ssl.create_default_context(cafile=certifi.where()),
+            ssl=ssl.create_default_context(cafile=certifi.where()) if url.startswith("wss://") else None,
             additional_headers={"Authorization": f"Bearer {self._key}"},
             max_size=16 << 20,
             proxy=ws_proxy(url),

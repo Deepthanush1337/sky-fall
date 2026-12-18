@@ -28,6 +28,7 @@ from typing import Any, Callable
 import httpx
 
 from .config import Config
+from .providers._http import endpoint
 
 CATALOG_VENDORS = ("openrouter", "vercel")
 TTL_S = 24 * 3600
@@ -137,7 +138,7 @@ def tested_ids(vendor: str, path: Path | None = None) -> set[str]:
 def catalog_url(vendor: str, cfg: Config) -> str:
     if vendor not in CATALOG_VENDORS:
         raise CatalogError(f"no public catalog for {vendor!r}; pick one of: {', '.join(CATALOG_VENDORS)}")
-    return f"{cfg.base_url(vendor)}/models"
+    return endpoint(cfg.base_url(vendor), "/models")
 
 
 def fetch(url: str, transport: httpx.BaseTransport | None = None) -> Any:

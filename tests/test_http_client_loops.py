@@ -15,6 +15,61 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from skyfall.providers._http import _origin, aclose_all, client, post_json, sse_json
 
 
+def test_query_is_preserved_when_adding_api_paths_and_streaming_options(monkeypatch):
+    from skyfall.audio.stt import loopback_url
+    from skyfall.catalog import catalog_url
+    from skyfall.config import Config
+    from skyfall.providers._http import endpoint
+
+    base = "http://127.0.0.1:8123/team%2Fone/v1/?id=one%2Btwo&id=three/"
+    monkeypatch.setenv("SKYFALL_OPENROUTER_BASE_URL", base)
+    assert loopback_url(base) == base
+    assert catalog_url("openrouter", Config()) == "http://127.0.0.1:8123/team%2Fone/v1/models?id=one%2Btwo&id=three/"
+    assert endpoint(base + "#unused", "/models/demo:streamGenerateContent?alt=sse") == (
+        "http://127.0.0.1:8123/team%2Fone/v1/models/demo:streamGenerateContent?id=one%2Btwo&id=three/&alt=sse"
+    )
+
+
+def test_realtime_routes_preserve_gateway_queries_and_drop_fragments():
+    from skyfall.live.interactions import ws_url
+    from skyfall.providers._http import realtime_url
+    from skyfall.providers.gemini_live import build_ws_url
+
+    base = "https://gateway.example/v1beta?tenant=a%2Fb/#unused"
+    assert ws_url(base) == "wss://gateway.example/v1beta/interactions/live?tenant=a%2Fb/"
+    assert build_ws_url(base).endswith("GenerativeService.BidiGenerateContent?tenant=a%2Fb/")
+    assert (
+        realtime_url(base, "demo & voice") == "wss://gateway.example/v1beta/realtime?tenant=a%2Fb/&model=demo+%26+voice"
+    )
+    assert realtime_url("http://127.0.0.1:8123/v1/", "demo") == "ws://127.0.0.1:8123/v1/realtime?model=demo"
+
+
+def test_loopback_voice_handshake_preserves_route_and_model():
+    import json
+
+    from websockets.asyncio.server import serve
+    from skyfall.live.openai import OpenAIRealtimeBackend
+
+    async def check():
+        received = []
+
+        async def accept(socket):
+            received.append((socket.request.path, json.loads(await socket.recv())["type"]))
+
+        async with asyncio.timeout(5), serve(accept, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            backend = OpenAIRealtimeBackend(
+                "voice demo", api_key="fixture", base_url=f"http://127.0.0.1:{port}/v1?team=a/"
+            )
+            try:
+                await backend.connect("Local test", [])
+            finally:
+                await backend.close()
+        assert received == [("/v1/realtime?team=a/&model=voice+demo", "session.update")]
+
+    asyncio.run(check())
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 

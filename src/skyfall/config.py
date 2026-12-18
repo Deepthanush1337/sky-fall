@@ -159,6 +159,11 @@ def ws_proxy(url: str) -> bool | None:
     return None if _is_loopback(urlsplit(url).hostname) else True
 
 
+def normalize_base_url(url: str) -> str:
+    """Only strip path separators. Trailing slashes may belong to query values."""
+    return url if "?" in url or "#" in url else url.rstrip("/")
+
+
 def check_base_url(vendor: str, url: str) -> None:
     """Raise ValueError for a provider URL that would leak keys or screenshots.
 
@@ -353,8 +358,7 @@ class Config:
         audio/stt.loopback_url)."""
         env = os.environ.get(f"SKYFALL_{vendor.upper().replace('-', '_')}_BASE_URL")
         url = env or self.base_urls.get(vendor) or ""
-        # A final slash can belong to a query value, such as a signed URL.
-        return url if "?" in url or "#" in url else url.rstrip("/")
+        return normalize_base_url(url)
 
     def ollama_think(self, model: str) -> bool:
         """True when config keeps Ollama thinking on for `model`."""

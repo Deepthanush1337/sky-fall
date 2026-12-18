@@ -246,6 +246,13 @@ def test_workspace_keeps_configured_safety_routes_and_local_defaults(monkeypatch
     widget.provider.setCurrentText("Ollama")
     assert widget.decision_spec() == "local"
     widget.provider.setCurrentText("OpenAI compatible")
+    custom = "https://gpu.example/v1?route=team/"
+    widget.endpoint.setText(custom)
+    assert widget.current_config().base_url("openai-compatible") == custom
+    with monkeypatch.context() as override:
+        override.setenv("SKYFALL_OPENAI_COMPATIBLE_BASE_URL", "https://other.example/v1")
+        with pytest.raises(ValueError, match="precedence"):
+            widget.current_config()
     widget.endpoint.setText("https://gpu.example/v1")
     widget.endpoint.editingFinished.emit()
     assert widget.decision_spec() == Config().decider

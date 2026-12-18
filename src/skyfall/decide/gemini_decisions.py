@@ -35,7 +35,7 @@ from time import perf_counter
 
 import httpx
 
-from ..providers._http import client
+from ..providers._http import client, endpoint
 from .base import MalformedDecision
 from .structured import answers, levels, validate
 
@@ -141,7 +141,7 @@ class GeminiDecider:
     def __init__(self, model: str = MODEL, *, api_key: str | None = None, base_url: str = ""):
         self.model = model.removeprefix("models/")
         self.api_key = api_key
-        self.base_url = (base_url or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+        self.base_url = base_url or "https://generativelanguage.googleapis.com/v1beta"
         self.name = f"gemini-decision:{self.model}"
         self.input_tokens = 0  # running total, for cost reports
 
@@ -162,7 +162,7 @@ class GeminiDecider:
             "questions": {q.name: question(q) for q in questions},
         }
         response = await client(self.base_url).post(
-            f"{self.base_url}/decisions",
+            endpoint(self.base_url, "/decisions"),
             json=body,
             headers={"x-goog-api-key": key},
             timeout=httpx.Timeout(30.0, connect=10.0),

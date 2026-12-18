@@ -18,7 +18,7 @@ is sent or read, and errors never echo the reply body or the URL.
 
 from time import perf_counter
 
-from ..providers._http import client
+from ..providers._http import client, endpoint
 from .base import MalformedDecision
 from .jev import systemone_answers, systemone_questions
 from .structured import validate
@@ -31,7 +31,7 @@ class NemotronDecider:
 
     def __init__(self, model=MODEL, *, base_url="http://127.0.0.1:8000/v1"):
         self.model = model
-        self.base_url = base_url.rstrip("/")
+        self.base_url = base_url
         self.name = f"nemotron:{model}"
 
     async def decide(self, questions, *, text="", images=(), state=None):
@@ -46,7 +46,7 @@ class NemotronDecider:
             "state": {"text": text, "context": state or {}},
             "questions": systemone_questions(questions),
         }
-        response = await client(self.base_url).post(f"{self.base_url}/systemone", json=body, timeout=10)
+        response = await client(self.base_url).post(endpoint(self.base_url, "/systemone"), json=body, timeout=10)
         if response.status_code >= 400:
             raise MalformedDecision(f"Nemotron server answered HTTP {response.status_code}")
         try:

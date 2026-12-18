@@ -7,7 +7,7 @@ from dataclasses import asdict
 
 import httpx
 
-from ._http import _safe_error_text
+from ._http import _safe_error_text, endpoint
 from .base import Frame, Message, ProviderError, StreamTiming, parse_retry_after
 
 
@@ -35,7 +35,7 @@ class OpenAIResponses:
         self.model = model
         self.name = f"openai:{model}"
         self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
+        self.base_url = base_url
 
     async def stream(self, messages: list[Message], *, images=(), tools=(), max_tokens=800):
         self.timing = StreamTiming()
@@ -54,7 +54,7 @@ class OpenAIResponses:
         async with httpx.AsyncClient(timeout=60) as client:
             async with client.stream(
                 "POST",
-                f"{self.base_url}/responses",
+                endpoint(self.base_url, "/responses"),
                 headers={"Authorization": f"Bearer {key}"},
                 json=body,
             ) as response:

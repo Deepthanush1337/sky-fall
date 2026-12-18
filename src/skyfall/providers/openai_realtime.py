@@ -6,12 +6,12 @@ import json
 import os
 import ssl
 from dataclasses import asdict
-from urllib.parse import urlencode
 
 import certifi
 from websockets.asyncio.client import connect
 
 from ..config import ws_proxy
+from ._http import realtime_url
 from .base import ProviderError, StreamTiming
 from .openai_responses import image_part
 
@@ -30,16 +30,16 @@ class OpenAIRealtime:
         self.model = model
         self.name = f"openai-realtime:{model}"
         self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
+        self.base_url = base_url
 
     async def stream(self, messages, *, images=(), tools=(), max_tokens=800, audio=None):
         """Supply a finite async iterable of PCM chunks via audio to stream an utterance."""
         self.timing = StreamTiming()
         key = self.api_key or os.environ["OPENAI_API_KEY"]
-        url = self.base_url.replace("https://", "wss://", 1) + "/realtime?" + urlencode({"model": self.model})
+        url = realtime_url(self.base_url, self.model)
         async with connect(
             url,
-            ssl=ssl.create_default_context(cafile=certifi.where()),
+            ssl=ssl.create_default_context(cafile=certifi.where()) if url.startswith("wss://") else None,
             additional_headers={"Authorization": f"Bearer {key}"},
             proxy=ws_proxy(url),
         ) as ws:

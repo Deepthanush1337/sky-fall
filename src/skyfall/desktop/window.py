@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 from .. import cli
 from ..audio import local_speech
 from ..capture.displays import list_displays
-from ..config import split_spec
+from ..config import normalize_base_url, split_spec
 from ..safety import egress
 from ..safety.gate import TypedLine
 from . import native
@@ -681,7 +681,7 @@ class Workspace(Floating):
         cfg = load_config()
         if self.provider.currentText() == "OpenAI compatible" and self.endpoint.text().strip():
             cfg.base_urls["openai-compatible"] = self.endpoint.text().strip()
-            if cfg.base_url("openai-compatible") != self.endpoint.text().strip().rstrip("/"):
+            if cfg.base_url("openai-compatible") != normalize_base_url(self.endpoint.text().strip()):
                 raise ValueError("The configured environment endpoint takes precedence.")
         if hasattr(self, "local_ocr_box"):
             cfg.local_ocr = self.local_ocr_box.isChecked()

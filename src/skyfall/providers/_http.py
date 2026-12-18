@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any, AsyncIterator
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 
@@ -62,8 +63,18 @@ def endpoint(base_url: str, suffix: str) -> str:
     """Append a fixed API path before the query, preserving escaped segments."""
     url = httpx.URL(base_url)
     path = url.raw_path.partition(b"?")[0].rstrip(b"/")
+    suffix, _, extra = suffix.partition("?")
     query = b"?" + url.query if url.query else b""
+    if extra:
+        query += (b"&" if query else b"?") + extra.encode("ascii")
     return str(url.copy_with(raw_path=path + suffix.encode("ascii") + query, fragment=None))
+
+
+def realtime_url(base_url: str, model: str) -> str:
+    """Use the same endpoint construction for live and single-turn audio."""
+    url = urlsplit(endpoint(base_url, "/realtime?" + urlencode({"model": model})))
+    scheme = {"https": "wss", "http": "ws"}.get(url.scheme, url.scheme)
+    return url._replace(scheme=scheme).geturl()
 
 
 def client(base_url: str = "") -> httpx.AsyncClient:

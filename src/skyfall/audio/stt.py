@@ -199,7 +199,7 @@ class GeminiTranscription:
         }
         t0 = time.perf_counter()
         resp = await client(self.base_url).post(
-            f"{self.base_url}/models/{self.model}:generateContent",
+            endpoint(self.base_url, f"/models/{self.model}:generateContent"),
             headers={"x-goog-api-key": self._key, "content-type": "application/json"},
             json=payload,
             timeout=httpx.Timeout(30.0),
@@ -240,7 +240,9 @@ def loopback_url(url: str) -> str:
         raise LocalURLError("local speech-to-text must listen on 127.0.0.1 or ::1 (this computer only)")
     if u.userinfo:
         raise LocalURLError("local speech-to-text URL must not carry a user name or password")
-    return str(u).rstrip("/")
+    from ..config import normalize_base_url
+
+    return normalize_base_url(str(u))
 
 
 def local_server_label(base_url: str) -> str:
@@ -375,7 +377,7 @@ class DeepSeekTranscription:
             raise AudioTooLong("DeepSeek", seconds, self.MAX_SECONDS)
         t0 = time.perf_counter()
         resp = await client(self.base_url).post(
-            f"{self.base_url}/v1/tools/asr",
+            endpoint(self.base_url, "/v1/tools/asr"),
             headers={"authorization": f"Bearer {self._key}"},
             files={"file": ("audio.wav", pcm_to_wav(pcm, rate), "audio/wav")},
             timeout=httpx.Timeout(30.0),

@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import httpx
 
+from ..providers._http import endpoint
 from .structured import answers, levels, validate
 
 
@@ -51,7 +52,7 @@ class JevDecider:
     def __init__(self, model="jev-latest", *, api_key=None, base_url="https://api.typesafe.ai/v1", openrouter=False):
         self.model = model
         self.api_key = api_key
-        self.base_url = base_url.rstrip("/")
+        self.base_url = base_url
         # OpenRouter serves Jev as "typesafe/jev-x.y" on POST /decisions.
         self.openrouter = openrouter
         self.name = f"openrouter:{model}" if openrouter else f"typesafe:{model}"
@@ -91,7 +92,7 @@ class JevDecider:
             headers["TypeSafe-Danger-Zone-Images"] = "true"
         async with httpx.AsyncClient(timeout=30) as client:
             response = await client.post(
-                f"{self.base_url}/{path}",
+                endpoint(self.base_url, f"/{path}"),
                 json=body,
                 headers=headers,
             )

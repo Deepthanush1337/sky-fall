@@ -42,12 +42,13 @@ def build_ws_url(base_url: str = DEFAULT_BASE_URL) -> str:
     """Build the BidiGenerateContent WebSocket URL from a Gemini REST base URL."""
     parsed = urlparse(base_url or DEFAULT_BASE_URL)
     if parsed.scheme in {"ws", "wss"} and "BidiGenerateContent" in parsed.path:
-        return base_url
+        return parsed._replace(fragment="").geturl()
     scheme = "ws" if parsed.scheme in {"http", "ws"} else "wss"
     host = parsed.netloc or "generativelanguage.googleapis.com"
     segments = [s for s in parsed.path.split("/") if s]
     version = segments[0] if segments and segments[0].startswith("v") else "v1beta"
-    return f"{scheme}://{host}/ws/google.ai.generativelanguage.{version}.GenerativeService.BidiGenerateContent"
+    path = f"/ws/google.ai.generativelanguage.{version}.GenerativeService.BidiGenerateContent"
+    return parsed._replace(scheme=scheme, netloc=host, path=path, params="", fragment="").geturl()
 
 
 def _decode_ws_message(raw: str | bytes | bytearray) -> dict[str, Any]:
@@ -223,7 +224,7 @@ class GeminiLiveSession:
     ) -> None:
         self.model = model.removeprefix("models/")
         self._key = api_key
-        self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
+        self.base_url = base_url or DEFAULT_BASE_URL
         self.config = config or LiveSessionConfig()
         self.system_instruction = system_instruction
         self.tools = tuple(tools)
@@ -642,7 +643,7 @@ class GeminiLiveProvider:
         self.model = (model or DEFAULT_MODEL).removeprefix("models/")
         self.name = f"gemini-live:{self.model}"
         self._key = api_key
-        self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
+        self.base_url = base_url or DEFAULT_BASE_URL
         self.config = config or LiveSessionConfig()
         self.persist_resumption = persist_resumption
         self.on_audio = on_audio
