@@ -19,3 +19,17 @@ fn a_run_without_text_builds_no_screen_backend() {
     assert!(stderr.contains("cannot reach the brain"), "{stderr}");
     assert!(!stderr.contains("Skyfall is sharing"), "{stderr}");
 }
+
+#[test]
+fn help_describes_the_capture_options_without_a_display_or_brain() {
+    let out = Command::new(env!("CARGO_BIN_EXE_skyfall-linux"))
+        .arg("--help")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .unwrap();
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && out.stderr.is_empty());
+    assert!(help.contains("usage: skyfall-linux [--fake]"));
+    assert!(help.contains("--max-width") && help.contains("--private"));
+}

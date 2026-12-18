@@ -25,10 +25,12 @@ end-to-end tests start the brain with the scripted fake model
 (`scripts/fake_brain.py`, loopback only, no key) when `SKYFALL_PYTHON` points
 at a Python with the brain installed; `make test-clients` sets it.
 
-Try a client against a local brain, with the fakes:
+Run `skyfall-linux --help` or `skyfall-windows --help` to check options without connecting to a brain. Both clients support `--version`. A connection check without `--text` shares no screen. To pass a literal request beginning with two hyphens, use `--text="--example"`.
+
+Try a client against a [local demo brain](../README.md#linux) with simulated capture and input. The brain still receives the request and a sample screen, so check which provider it uses.
 
 ```
-cargo run --manifest-path clients/Cargo.toml -p skyfall-linux -- --fake --text "show me a dry run"
+cargo run --locked --manifest-path clients/Cargo.toml -p skyfall-linux -- --fake --text "show me a dry run"
 ```
 
 Modes: dry-run (the default), background, guide (explain, point and draw;

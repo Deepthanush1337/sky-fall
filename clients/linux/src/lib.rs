@@ -112,8 +112,8 @@ pub fn with_cause(why: String, cause: Option<String>) -> String {
 }
 
 /// The Linux client's own flag, after the shared ones in `--help`.
-pub const MAX_WIDTH_USAGE: &str = "       [--max-width N]  scale screenshots down to at most N px wide (default 1920; \
-     1280 helps a slow model on this computer, public #1225)";
+pub const MAX_WIDTH_USAGE: &str =
+    "  --max-width N   Scale screenshots down to at most N pixels wide (320 to 7680, default 1920).";
 
 /// Smallest and largest `--max-width`.
 pub const MAX_WIDTH_RANGE: std::ops::RangeInclusive<u32> = 320..=7680;
@@ -170,7 +170,10 @@ pub fn user_monitor(mut monitor: ChannelMonitor) -> UserMonitor {
 /// The binary: `--fake` runs the fake backends on any OS; otherwise the real
 /// Linux backends (Linux only).
 pub fn main() -> i32 {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = match runner::client_args(CLIENT_NAME, MAX_WIDTH_USAGE) {
+        Ok(args) => args,
+        Err(code) => return code,
+    };
     let (args, max_width) = match take_max_width(args) {
         Ok(split) => split,
         Err(e) => {

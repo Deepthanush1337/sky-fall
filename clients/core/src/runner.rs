@@ -1,14 +1,13 @@
 //! The command line both client binaries share.
 //!
 //! ```text
-//! skyfall-windows --fake [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
-//!                  [--mode dry-run|background|drive] [--private NAME] [--seconds N]
+//! skyfall-windows [--fake] [--brain ws://127.0.0.1:8765/v1/session] [--text "..."]
+//!                  [--mode dry-run|background|guide] [--private NAME] [--seconds N]
 //! ```
 //!
 //! Dry-run is the default. `--fake` uses the fake backends (fixture frame,
 //! scripted accessibility tree, input recorder): nothing on this machine is
-//! captured or touched. Without `--fake` the OS backends are used once they
-//! exist. A headless client denies every confirmation.
+//! captured or touched. A headless client denies every confirmation.
 
 use std::time::{Duration, Instant};
 
@@ -47,11 +46,19 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     };
     let mut it = args.iter();
     while let Some(flag) = it.next() {
-        let mut value = || it.next().cloned().ok_or(format!("{flag} needs a value"));
+        // A missing value must never swallow --fake or --private and
+        // silently turn a simulation or single-app task into a screen share.
+        let mut value = || {
+            it.next()
+                .filter(|arg| !arg.starts_with("--") && arg.as_str() != "-h")
+                .cloned()
+                .ok_or_else(|| format!("{flag} needs a value"))
+        };
         match flag.as_str() {
             "--brain" => a.brain = value()?,
             "--text" => a.text = Some(value()?),
-            "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background, guide or drive")?,
+            arg if arg.starts_with("--text=") => a.text = Some(arg["--text=".len()..].to_owned()),
+            "--mode" => a.mode = Mode::parse(&value()?).ok_or("mode is dry-run, background or guide")?,
             "--private" => a.private = Some(value()?),
             "--seconds" => a.seconds = value()?.parse().map_err(|_| "seconds must be a number")?,
             "--fake" => a.fake = true,
@@ -76,13 +83,55 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
     if a.mode == Mode::Background && a.private.is_none() {
         return Err("background mode acts on one app: add --private APP, for example --private notepad".into());
     }
+    if a.private.as_ref().is_some_and(|name| name.trim().is_empty()) {
+        return Err("--private needs an app name".into());
+    }
     if a.text.as_ref().is_some_and(|text| text.trim().is_empty()) {
         return Err("--text needs a non-empty request".into());
     }
     Ok(a)
 }
 
-pub const USAGE: &str = "usage: --fake [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
+pub const USAGE: &str = "usage: [--fake] [--brain URL] [--text TEXT] [--mode dry-run|background|guide] [--private NAME] [--seconds N] [--yes]";
+
+/// Handle informational flags before opening a connection or any desktop backend.
+pub fn client_args(client_name: &str, extra_help: &str) -> Result<Vec<String>, i32> {
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string().map_err(|_| {
+                eprintln!("Arguments must be valid Unicode.");
+                2
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let name = client_name.split('/').next().unwrap_or(client_name);
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!("usage: {name} {}", USAGE.trim_start_matches("usage: "));
+        if !extra_help.is_empty() {
+            println!("{extra_help}");
+        }
+        println!(
+            "Without --text, check the connection without sharing a screen.
+  --fake          Simulate capture and input. The brain still receives the request.
+  --brain URL     Connect to a local brain (default {DEFAULT_BRAIN_URL}).
+  --text TEXT     Run a task. Use --text=TEXT for requests starting with --.
+  --mode MODE     dry-run (default), guide or background. Drive requires the app.
+  --private NAME  Share only one app. Required for background mode.
+  --seconds N     Task timeout in seconds (default 30).
+  --yes           Accept the named recipients without a consent prompt.
+  --version       Print the client version.
+
+Dry-run prevents input. It can still send screenshots to configured providers."
+        );
+        return Err(0);
+    }
+    if args.iter().any(|arg| arg == "--version") {
+        println!("{name} {}", env!("CARGO_PKG_VERSION"));
+        return Err(0);
+    }
+    Ok(args)
+}
 
 /// The fake app instance `--private` binds to in fake runs.
 pub const FAKE_TARGET: TargetBinding = TargetBinding {
@@ -123,7 +172,10 @@ pub fn exit_code(result: Result<(), String>) -> i32 {
 pub const ANOTHER_SKYFALL_EXIT: i32 = 3;
 
 pub fn main(client_name: &str, real: fn() -> Result<Backends, String>) -> i32 {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = match client_args(client_name, "") {
+        Ok(args) => args,
+        Err(code) => return code,
+    };
     let a = match parse_args(&args) {
         Ok(a) => a,
         Err(e) => {
@@ -748,6 +800,21 @@ mod tests {
         check(&["stopped"], 2, Err("task stopped".into()), 1);
         check(&["active"], 1, Err(TASK_TIMEOUT.into()), 1);
         check(&["active", "done"], 2, Ok(()), 2);
+    }
+
+    #[test]
+    fn a_missing_value_cannot_consume_a_privacy_or_simulation_flag() {
+        for flag in ["--text", "--brain", "--private", "--mode", "--seconds"] {
+            for next in ["--fake", "--private", "--yes", "--help", "--unknown"] {
+                let message = parse_args(&s(&[flag, next])).unwrap_err();
+                assert!(message.contains(flag) && message.contains("needs a value"));
+            }
+        }
+        assert!(parse_args(&s(&["--private", "   "])).is_err());
+        assert!(parse_args(&s(&["--text="])).is_err());
+        let literal = parse_args(&s(&["--fake", "--text=--private"])).unwrap();
+        assert!(literal.fake);
+        assert_eq!(literal.text.as_deref(), Some("--private"));
     }
 
     #[test]

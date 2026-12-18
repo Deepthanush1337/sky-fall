@@ -38,3 +38,16 @@ fn a_failed_handshake_keeps_its_own_error() {
     assert!(error.contains("handshake failed:"), "{error}");
     assert!(!error.contains("skyfall-brain.cmd"), "{error}");
 }
+
+#[test]
+fn version_works_without_starting_a_brain() {
+    let out = Command::new(env!("CARGO_BIN_EXE_skyfall-windows"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap().trim(),
+        concat!("skyfall-windows ", env!("CARGO_PKG_VERSION"))
+    );
+}
