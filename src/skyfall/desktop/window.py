@@ -803,6 +803,10 @@ class Workspace(Floating):
         self.remember = QCheckBox("Remember up to 20 tasks on this Windows account")
         pane.addWidget(self.remember)
         self.remember.toggled.connect(self.toggle_history)
+        self.forget_pending = False
+        self.history_notice = label("", "status")
+        self.history_notice.hide()
+        pane.addWidget(self.history_notice)
         self.history = QComboBox()
         self.history.setAccessibleName("Recent tasks")
         self.history.setMinimumContentsLength(15)
@@ -871,7 +875,11 @@ class Workspace(Floating):
             )
             == QMessageBox.StandardButton.Yes
         ):
-            self.store.clear("routine")
+            try:
+                self.store.clear("routine")
+            except Exception:
+                self.details.setPlainText("Could not delete saved routines. Check database access and try again.")
+                return
             self.routine_list.clear()
 
     def replay(self):
@@ -922,29 +930,65 @@ class Workspace(Floating):
         except Exception:
             self.details.setPlainText("Could not read saved routines.")
         try:
-            if self.store.read("remember"):
+            preference = self.store.read("remember")
+            if preference and preference[0] is True:
+                records = self.store.read("history")
+                if not all(
+                    isinstance(item, list) and len(item) == 4 and all(isinstance(v, str) for v in item)
+                    for item in records
+                ):
+                    raise ValueError("Invalid history")
                 with QSignalBlocker(self.remember):
                     self.remember.setChecked(True)
-                self.records = [tuple(item) for item in self.store.read("history")]
+                self.records = [tuple(item) for item in records]
                 for name, task, _, _ in self.records:
                     self.history.addItem(f"{name}  ·  {task[:65]}")
         except Exception:
-            self.state.setText("Could not read saved tasks")
+            self.forget_pending = True
+            self.history_warning("Could not read saved history. Choose Clear history to reset saved tasks and opt out.")
+
+    def history_warning(self, message):
+        self.history_notice.setText(message)
+        self.history_notice.setVisible(bool(message))
 
     def toggle_history(self, enabled):
-        self.store.clear("remember")
-        if enabled:
-            self.store.add("remember", True)
-        else:
-            self.store.clear("history")
+        try:
+            if enabled:
+                self.store.add("remember", True, replace=True)
+            else:
+                self.store.clear("remember", "history")
+        except Exception:
+            if enabled:
+                with QSignalBlocker(self.remember):
+                    self.remember.setChecked(False)
+                self.history_warning("Could not enable saved history. New tasks stay in memory.")
+            else:
+                self.forget_pending = True
+                self.history_warning(
+                    "Saving paused for this session. History may return on restart. Choose Clear history to retry."
+                )
+            return
+        self.forget_pending = False
+        self.history_warning("")
 
     def clear(self):
-        if self.remember.isChecked():
-            self.store.clear("history")
         self.records.clear()
         self.history.clear()
         self.details.clear()
         self.log.clear()
+        if self.saved_settings_available():
+            try:
+                if self.forget_pending:
+                    self.store.clear("remember", "history")
+                else:
+                    self.store.clear("history")
+            except Exception:
+                self.history_warning(
+                    "Cleared this window only. Saved history may remain. Choose Clear history to retry."
+                )
+                return
+        self.forget_pending = False
+        self.history_warning("")
         self.state.setText("Ready")
 
     def recall(self):
@@ -1516,7 +1560,10 @@ class Workspace(Floating):
         self.records.insert(0, (self.previous, task, self.log.toPlainText(), self.session.cfg.provider))
         if self.remember.isChecked() and not self._demo:
             try:
-                self.store.add("history", self.records[0])
+                if not self.store.add("history", self.records[0]):
+                    with QSignalBlocker(self.remember):
+                        self.remember.setChecked(False)
+                    self.history_warning("Saved history was turned off. New tasks stay in memory.")
             except Exception:
                 self.log.appendPlainText("Could not save encrypted history.")
         self.history.insertItem(0, f"{datetime.now():%H:%M}  ·  {self.previous}  ·  {task[:65]}")

@@ -16,7 +16,8 @@ Run this checklist on real hardware before cutting a release build. Automated un
 2. **Qt Floating Bar & Layered Window Safety (`skyfall desktop`):**
    - Open `skyfall desktop` at 100%, 125%, and 150% Windows display scaling.
    - Drag the bar left/center/right, toggle all 4 tabs (`Controls`, `History`, `Voice setup`, `Privacy`), type multi-line prompts, open dropdowns, and resize. Confirm zero `UpdateLayeredWindowIndirect` console errors.
-   - Verify `Try demo` completes cleanly offline and saves nothing to disk when history persistence is unchecked.
+   - Verify **Try demo** works offline and leaves no saved task after restarting, with **Remember** both on and off.
+   - In a test account with disposable data, enable **Remember** and preview a harmless task on the fixture. Restart and check that the task appears. Open a second workspace, turn off **Remember** and preview another task in the first workspace. It should report that saving is off. Restart both and verify neither task returns.
 3. **All 4 Modes & Safety Controls:**
    - **Preview:** Run a task on a selected display and verify target circles appear without posting mouse/keyboard input.
    - **Guide:** Run a "how do I..." task in `Guide` mode; confirm click-through shapes (`box`, `circle`, `arrow`, `step`, `label`, `point`, `answer` markdown card) render cleanly without blocking mouse clicks underneath.

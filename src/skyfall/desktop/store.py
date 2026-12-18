@@ -55,6 +55,12 @@ def configuration():
     return DesktopConfig(**{f.name: getattr(cfg, f.name) for f in fields(cfg)})
 
 
+def _decrypt(payload):
+    import win32crypt
+
+    return json.loads(win32crypt.CryptUnprotectData(payload, None, None, None, 1)[1])
+
+
 class Store:
     def __init__(self, path=None):
         self.path = path or Path.home() / ".skyfall" / "workspace.sqlite"
@@ -82,6 +88,13 @@ class Store:
 
         payload = win32crypt.CryptProtectData(json.dumps(entry).encode(), "Skyfall", None, None, None, 1)
         with self.db() as db:
+            if kind == "history":
+                # Another workspace may have revoked persistence while a task ran.
+                # Serialize the consent check with that change and the insert.
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT body FROM saved WHERE kind='remember' ORDER BY id DESC LIMIT 1").fetchone()
+                if row is None or _decrypt(row[0]) is not True:
+                    return False
             if replace:
                 db.execute("DELETE FROM saved WHERE kind=?", (kind,))
             db.execute("INSERT INTO saved(kind,body) VALUES (?,?)", (kind, payload))
@@ -89,19 +102,16 @@ class Store:
                 "DELETE FROM saved WHERE kind=? AND id NOT IN (SELECT id FROM saved WHERE kind=? ORDER BY id DESC LIMIT 20)",
                 (kind, kind),
             )
+        return True
 
     def read(self, kind):
         if not self.exists():
             return []
-        import win32crypt
-
         with self.db() as db:
-            return [
-                json.loads(win32crypt.CryptUnprotectData(r[0], None, None, None, 1)[1])
-                for r in db.execute("SELECT body FROM saved WHERE kind=? ORDER BY id DESC", (kind,))
-            ]
+            rows = db.execute("SELECT body FROM saved WHERE kind=? ORDER BY id DESC", (kind,))
+            return [_decrypt(r[0]) for r in rows]
 
-    def clear(self, kind):
+    def clear(self, kind, *others):
         if self.exists():
             with self.db() as db:
-                db.execute("DELETE FROM saved WHERE kind=?", (kind,))
+                db.executemany("DELETE FROM saved WHERE kind=?", [(k,) for k in (kind, *others)])
