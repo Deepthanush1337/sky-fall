@@ -62,7 +62,7 @@ import Testing
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
         defer { try? fm.removeItem(at: dir) }
         let exe = dir.appendingPathComponent("codex").path
-        fm.createFile(atPath: exe, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+        try #require(fm.createFile(atPath: exe, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755]))
         #expect(ChatGPTPlan.trustedExecutable(exe))
         #expect(!ChatGPTPlan.trustedExecutable("codex"))  // relative
         try fm.setAttributes([.posixPermissions: 0o757], ofItemAtPath: exe)

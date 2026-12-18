@@ -97,6 +97,10 @@ import Testing
         #expect(rejected("answer \"" + String(repeating: "x", count: 4001) + "\"")?.contains("4000") == true)
         #expect(rejected("card 5 5 \"" + String(repeating: "x", count: 601) + "\"")?.contains("600") == true)
         #expect(rejected("erase 1 1 5 5 @x")?.contains("erase needs") == true)
+        for shape in ["box", "highlight", "ellipse", "erase"] {
+            #expect(rejected("\(shape) 120 90 8 7")?.contains("runs outside screenshot") == true)
+            #expect(spec("\(shape) 120 90 8 6")?.nums == [120, 90, 8, 6])
+        }
         #expect(rejected("width=30 box") == nil)
         #expect(rejected("line 0 0 5 5 width=30")?.contains("width must be") == true)
         #expect(rejected("pen 1 1 2 2 speed=9")?.contains("speed must be") == true)
