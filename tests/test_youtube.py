@@ -10,8 +10,85 @@ from skyfall import instant, youtube
 from skyfall.act import backend
 from skyfall.act.quartz import DryRunBackend
 from skyfall.desktop import wire
+from skyfall.desktop import playback
 from test_handsfree import Monitor, approved
 from test_voice_local import _fake_capture
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_play_rechecks_the_watch_url_immediately_before_invoking(changed):
+    from types import SimpleNamespace
+
+    player = playback.Player.__new__(playback.Player)
+    player.url = "https://www.youtube.com/watch?v=abcdefghijk"
+    urls = iter([player.url, "https://example.org" if changed else player.url])
+    calls = []
+    player.api = SimpleNamespace(
+        UIA_DocumentControlTypeId=1,
+        UIA_SliderControlTypeId=2,
+        UIA_ButtonControlTypeId=3,
+        UIA_ValueValuePropertyId=4,
+        UIA_RangeValueValuePropertyId=5,
+        UIA_InvokePatternId=6,
+        IUIAutomationInvokePattern=7,
+    )
+    player.root = object()
+    doc = SimpleNamespace(CurrentIsOffscreen=False, GetCurrentPropertyValue=lambda _: next(urls))
+    seek = SimpleNamespace(GetCurrentPropertyValue=lambda _: 0.0)
+    pattern = SimpleNamespace(Invoke=lambda: calls.append("play"))
+    button = SimpleNamespace(
+        CurrentIsEnabled=True,
+        CurrentIsOffscreen=False,
+        CurrentName="Play (k)",
+        GetCurrentPattern=lambda _: SimpleNamespace(QueryInterface=lambda _: pattern),
+    )
+    player.find = lambda parent, kind, name=None: {None: doc, "Seek slider": seek, "Play (k)": button}.get(name)
+    player.sample(lambda: True)
+    assert calls == ([] if changed else ["play"])
+
+
+@pytest.mark.parametrize(
+    "samples,expected,allowed",
+    [
+        (["started", None, 0, 1], True, [True, False, False, False]),
+        ([0, 0, 0], False, [True, False, False]),
+        ([1, 2], True, [True, False]),
+    ],
+)
+def test_playback_requires_progress_and_never_retries(monkeypatch, samples, expected, allowed):
+    import threading
+    import time
+
+    stop = approved().stop
+    observed = []
+    cancel = threading.Event()
+    monkeypatch.setattr(cancel, "wait", lambda delay: None)
+    monkeypatch.setattr(wire.native, "foreground", lambda: (101, None))
+
+    class Player:
+        def sample(self, can_play):
+            if not samples:
+                cancel.set()
+                return None
+            observed.append(can_play())
+            return samples.pop(0)
+
+    assert playback._poll(Player(), 101, stop, cancel, time.monotonic() + 2) is expected
+    assert observed == allowed
+
+
+def test_focus_change_stops_playback_before_invocation(monkeypatch):
+    import threading
+    import time
+
+    windows = iter([101, 102, 102])
+    monkeypatch.setattr(wire.native, "foreground", lambda: (next(windows), None))
+
+    class Player:
+        def sample(self, can_play):
+            assert not can_play()
+
+    assert not playback._poll(Player(), 101, approved().stop, threading.Event(), time.monotonic() + 2)
 
 
 def page(video_id="abcdefghijk", artist=True):

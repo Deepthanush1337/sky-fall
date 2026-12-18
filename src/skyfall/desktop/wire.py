@@ -486,10 +486,18 @@ class DesktopClient:
         if s.target:
             raise ValueError("Use Background for single-app actions.")
         if cmd.verb == "open":
+            launched_at = self.clock.now()
             self.bound, app = await native.launch(cmd.args["text"], s.stop)
             self._bound_seq = self.seq
             self.mutations += 1
             self.verified = not (cmd.args["text"]).startswith(("https:", "http:"))
+            if self.real and self.playback and cmd.args["text"] != self.launch_target:
+                from .playback import verify as verify_playback
+
+                self.verified = await verify_playback(
+                    self.bound, cmd.args["text"], s.stop, min(15, 27 - (self.clock.now() - launched_at))
+                )
+                s("YouTube playback verified." if self.verified else "Playback unverified. Check the YouTube player.")
             return {"via": "open", "opened_app": app}
         expected_bound = self.bound if item.get("frame_seq", 0) <= self._bound_seq else None
         if self.real and expected_bound and native.foreground()[0] != expected_bound:

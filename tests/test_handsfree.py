@@ -236,6 +236,21 @@ def test_no_generic_input_commands_in_navigation():
         assert hf.Navigation.match(text) is None
 
 
+def test_cold_start_finishes_before_microphone_watchdog(monkeypatch):
+    session = approved()
+    session.voice_stop = True
+    phases = []
+
+    def load(name, package):
+        assert (name, package) == (".wire", "skyfall.desktop")
+        phases.append("server ready")
+
+    monkeypatch.setattr(hf, "import_module", load)
+    run(session, Speech("Stop"), phases)
+    assert phases.index("server ready") < phases.index("Listening")
+    assert session.stop.reason == "Voice Drive ended by voice."
+
+
 def test_voice_stop_while_working(monkeypatch):
     session = approved()
     session.voice_stop = True

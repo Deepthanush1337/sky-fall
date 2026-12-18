@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import aclosing
+from importlib import import_module
 import re
 
 from .. import instant
@@ -145,6 +146,13 @@ async def drive(session: Session, phase, *, sources=None, transcriber=None, moni
         pending_question = ""
         last_task = ""
         async with limit:
+            if session.voice_stop:
+                # A cold import of the local server can block the event loop
+                # past the microphone watchdog on the first spoken request.
+                phase("Preparing Voice Drive")
+                await asyncio.to_thread(import_module, ".wire", __package__)
+                if stop.stopped:
+                    return
             if transcriber is None and session.voice_model.startswith("whisper:"):
                 phase("Loading speech model")
                 await speech.warm()
@@ -267,6 +275,8 @@ async def run_with_stop(session, speech, sources, phase=lambda _: None):
                             action, replacement = steering(text)
                             if action in {"pause", "replace"}:
                                 return replacement
+        except TimeoutError:
+            stop.trigger("Voice stop timed out waiting for microphone audio.")
         except Exception:
             stop.trigger("Voice stop unavailable. Check your microphone.")
 
