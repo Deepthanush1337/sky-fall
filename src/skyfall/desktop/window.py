@@ -8,7 +8,7 @@ from datetime import datetime
 from importlib.util import find_spec
 from pathlib import Path
 
-from PySide6.QtCore import QAbstractNativeEventFilter, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QAbstractNativeEventFilter, QRectF, QSignalBlocker, QSize, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QIcon, QPainter, QPixmap, QShortcut
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -295,7 +295,12 @@ class Workspace(Floating):
         self.build_history()
         self.build_voice()
         self.build_privacy()
-        self.restore_history()
+        self.privacy_error = ""
+        if self.saved_settings_available():
+            self.restore_privacy()
+            self.restore_history()
+        else:
+            self.remember.setEnabled(False)
         if QApplication.platformName() == "windows":
             self.restore_voice()
             self.speech.activated.connect(self.save_voice)
@@ -830,6 +835,11 @@ class Workspace(Floating):
         if self.worker or not target or not screen:
             self.details.setPlainText("Choose a display and one app under Controls first.")
             return
+        try:
+            privacy = self.privacy_policy()
+        except ValueError as exc:
+            self.details.setPlainText(str(exc))
+            return
         name, ok = QInputDialog.getText(
             self,
             "Record routine",
@@ -844,7 +854,10 @@ class Workspace(Floating):
         self.details.setPlainText(
             "Recording " + target.name + " locally. Click named controls, then Finish. Stop discards this recording."
         )
-        self.begin("teach", lambda: asyncio.run(record(screen, target, name.strip(), self.discard, self.finish)))
+        self.begin(
+            "teach",
+            lambda: asyncio.run(record(screen, target, name.strip(), self.discard, self.finish, privacy=privacy)),
+        )
 
     def clear_routines(self):
         if (
@@ -896,23 +909,22 @@ class Workspace(Floating):
         self.details.setPlainText(self.records[index][2] if index >= 0 else "")
         self.reuse.setEnabled(index >= 0)
 
-    def restore_history(self):
+    @staticmethod
+    def saved_settings_available():
         import sys
 
-        if sys.platform != "win32" or QApplication.platformName() != "windows":
-            self.remember.setEnabled(False)
-            return
+        return sys.platform == "win32" and QApplication.platformName() == "windows"
+
+    def restore_history(self):
         try:
             for entry in self.store.read("routine"):
                 self.routine_list.addItem(entry["name"], entry)
-            saved_privacy = self.store.read("privacy")
-            if saved_privacy:
-                policy = saved_privacy[0]
-                self.never_share.setText(policy.get("apps", ""))
-                self.redact_rects.setText(policy.get("regions", ""))
-                self.scan_secrets.setChecked(bool(policy.get("scan", False)))
+        except Exception:
+            self.details.setPlainText("Could not read saved routines.")
+        try:
             if self.store.read("remember"):
-                self.remember.setChecked(True)
+                with QSignalBlocker(self.remember):
+                    self.remember.setChecked(True)
                 self.records = [tuple(item) for item in self.store.read("history")]
                 for name, task, _, _ in self.records:
                     self.history.addItem(f"{name}  ·  {task[:65]}")
@@ -1059,7 +1071,27 @@ class Workspace(Floating):
         )
         pane.addStretch()
 
+    def restore_privacy(self):
+        try:
+            saved = self.store.read("privacy")
+            if saved:
+                policy = saved[0]
+                apps, regions, scan = policy["apps"], policy["regions"], policy["scan"]
+                if not isinstance(apps, str) or not isinstance(regions, str) or not isinstance(scan, bool):
+                    raise ValueError("Invalid saved rules")
+                native.parse_firewall(regions, apps, scan)
+                self.never_share.setText(apps)
+                self.redact_rects.setText(regions)
+                self.scan_secrets.setChecked(scan)
+        except Exception:
+            self.privacy_error = (
+                "Could not load privacy rules. Sharing is paused. In Privacy, save new rules or choose Clear rules."
+            )
+            self.privacy_notice.setText(self.privacy_error)
+
     def privacy_policy(self):
+        if self.privacy_error:
+            raise ValueError(self.privacy_error)
         return native.parse_firewall(
             self.redact_rects.text(),
             self.never_share.text(),
@@ -1067,32 +1099,33 @@ class Workspace(Floating):
         )
 
     def save_privacy(self, *, clear=False):
-        import sys
-
+        apps = self.never_share.text().strip()
+        regions = self.redact_rects.text().strip()
+        scan = self.scan_secrets.isChecked()
+        try:
+            policy = {} if clear else native.parse_firewall(regions, apps, scan)
+        except ValueError as exc:
+            self.privacy_notice.setText(str(exc))
+            return
+        if self.privacy_error and not clear and not policy:
+            self.privacy_notice.setText(self.privacy_error)
+            return
+        if self.saved_settings_available():
+            try:
+                if policy:
+                    self.store.add("privacy", {"apps": apps, "regions": regions, "scan": scan}, replace=True)
+                else:
+                    self.store.clear("privacy")
+            except Exception:
+                self.privacy_notice.setText(
+                    self.privacy_error or "Could not update saved rules. Current fields apply only to this session."
+                )
+                return
         if clear:
             self.never_share.clear()
             self.redact_rects.clear()
             self.scan_secrets.setChecked(False)
-        try:
-            policy = self.privacy_policy()
-        except ValueError as exc:
-            self.privacy_notice.setText(str(exc))
-            return
-        if sys.platform == "win32" and QApplication.platformName() == "windows":
-            try:
-                self.store.clear("privacy")
-                if not clear and policy:
-                    self.store.add(
-                        "privacy",
-                        {
-                            "apps": self.never_share.text().strip(),
-                            "regions": self.redact_rects.text().strip(),
-                            "scan": self.scan_secrets.isChecked(),
-                        },
-                    )
-            except Exception:
-                self.privacy_notice.setText("Rules active for this session (could not save encrypted copy).")
-                return
+        self.privacy_error = ""
         self.privacy_notice.setText("Cleared." if clear else "Privacy firewall rules applied.")
 
     def voice_status(self):

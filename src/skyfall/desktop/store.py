@@ -1,5 +1,6 @@
 """Opt-in Windows history. Secrets use Credential Manager and rows use DPAPI."""
 
+from contextlib import closing, contextmanager
 from dataclasses import fields
 import json
 from pathlib import Path
@@ -58,17 +59,31 @@ class Store:
     def __init__(self, path=None):
         self.path = path or Path.home() / ".skyfall" / "workspace.sqlite"
 
+    def exists(self):
+        # Missing storage is normal on first launch. Access errors must reach
+        # the caller so unavailable privacy rules never look like empty rules.
+        try:
+            self.path.stat()
+        except FileNotFoundError:
+            return False
+        return True
+
+    @contextmanager
     def db(self):
         self.path.parent.mkdir(exist_ok=True, parents=True)
-        db = sqlite3.connect(self.path)
-        db.execute("CREATE TABLE IF NOT EXISTS saved(id INTEGER PRIMARY KEY, kind TEXT, body BLOB)")
-        return db
+        new = not self.exists()
+        with closing(sqlite3.connect(self.path)) as db, db:
+            if new:
+                db.execute("CREATE TABLE IF NOT EXISTS saved(id INTEGER PRIMARY KEY, kind TEXT, body BLOB)")
+            yield db
 
-    def add(self, kind, entry):
+    def add(self, kind, entry, *, replace=False):
         import win32crypt
 
         payload = win32crypt.CryptProtectData(json.dumps(entry).encode(), "Skyfall", None, None, None, 1)
         with self.db() as db:
+            if replace:
+                db.execute("DELETE FROM saved WHERE kind=?", (kind,))
             db.execute("INSERT INTO saved(kind,body) VALUES (?,?)", (kind, payload))
             db.execute(
                 "DELETE FROM saved WHERE kind=? AND id NOT IN (SELECT id FROM saved WHERE kind=? ORDER BY id DESC LIMIT 20)",
@@ -76,7 +91,7 @@ class Store:
             )
 
     def read(self, kind):
-        if not self.path.is_file():
+        if not self.exists():
             return []
         import win32crypt
 
@@ -87,6 +102,6 @@ class Store:
             ]
 
     def clear(self, kind):
-        if self.path.is_file():
+        if self.exists():
             with self.db() as db:
                 db.execute("DELETE FROM saved WHERE kind=?", (kind,))

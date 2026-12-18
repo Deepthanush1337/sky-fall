@@ -543,7 +543,10 @@ def test_teacher_checks_final_edit_before_save(monkeypatch):
         async def close(self):
             pass
 
-    async def start(*args):
+    rules = {"SKYFALL_NEVER_SHARE": "private"}
+
+    async def start(*args, privacy):
+        assert privacy == rules
         return Surface()
 
     def cursor():
@@ -555,7 +558,7 @@ def test_teacher_checks_final_edit_before_save(monkeypatch):
     )
     monkeypatch.setattr(teach.native, "foreground", lambda: (101, None))
     monkeypatch.setattr(teach.native.Surface, "start", start)
-    entry = asyncio.run(teach.record(None, target, "Lookup", Event(), finish))
+    entry = asyncio.run(teach.record(None, target, "Lookup", Event(), finish, privacy=rules))
     assert entry["plan"]["steps"][0]["action"] == "type"
     assert "finalphrase" not in json.dumps(entry)
 

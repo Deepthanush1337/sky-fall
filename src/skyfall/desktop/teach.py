@@ -116,11 +116,11 @@ def materialize(entry, term):
     return dict(name=entry["name"], plan=Routine.read({**payload, "request": request}).payload())
 
 
-async def record(screen, app, name, cancel, finish):
+async def record(screen, app, name, cancel, finish, *, privacy):
     import win32api
 
     recorder = Recorder(app.name)
-    surface = await native.Surface.start(screen, app, False)
+    surface = await native.Surface.start(screen, app, False, privacy=privacy)
     deadline = time.monotonic() + 60
     table = None
     next_frame = 0
