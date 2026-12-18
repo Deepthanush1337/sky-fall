@@ -213,7 +213,7 @@ def test_only_the_active_self_hosted_origins_are_disclosed(env):
 @pytest.mark.parametrize(
     "url",
     [
-        "https://user:secret@gpu.example/path",
+        "https://user:secret@localhost/path",
         "https://gpu.example:secret",
         "https://gpu.example\\secret",
         "https://gpu.example secret",
