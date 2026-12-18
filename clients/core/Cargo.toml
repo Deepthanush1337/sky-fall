@@ -13,3 +13,6 @@ serde_json.workspace = true
 tungstenite.workspace = true
 skyfall-protocol.workspace = true
 getrandom.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true

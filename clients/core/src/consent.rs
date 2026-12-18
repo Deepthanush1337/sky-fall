@@ -10,7 +10,7 @@
 //! not ask.
 
 use std::collections::BTreeSet;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -64,8 +64,7 @@ impl Gate {
 
     /// The recipients accepted so far; None before the first yes.
     fn accepted(&self) -> Option<BTreeSet<String>> {
-        let text = std::fs::read_to_string(self.path.as_ref()?).ok()?;
-        serde_json::from_str::<Stored>(&text).ok().map(|s| s.accepted)
+        load(self.path.as_ref()?).ok().map(|s| s.accepted)
     }
 
     fn remember(&self, accepted: BTreeSet<String>) -> Result<(), String> {
@@ -74,7 +73,7 @@ impl Gate {
             create_private_dir(dir).map_err(|e| format!("cannot keep the consent in {}: {e}", dir.display()))?;
         }
         let text = serde_json::to_string_pretty(&Stored { accepted }).expect("a set of strings serializes");
-        std::fs::write(path, text).map_err(|e| format!("cannot keep the consent in {}: {e}", path.display()))
+        save(path, text.as_bytes()).map_err(|e| format!("cannot keep the consent in {}: {e}", path.display()))
     }
 
     /// Ok once the user accepted every name in `recipients` (now or on an
@@ -165,6 +164,83 @@ pub fn default_path() -> Option<PathBuf> {
     Some(Path::new(&home).join(".skyfall").join(FILE))
 }
 
+// Consent records are small sets of recipient names. A broken or unexpectedly
+// large file must never authorize a screen share or block on a special file.
+const MAX_BYTES: usize = 1024 * 1024;
+
+fn check_file(path: &Path) -> io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_file() {
+        return Err(io::Error::other("expected a regular consent file"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(io::Error::other("consent file is linked"));
+        }
+    }
+    Ok(())
+}
+
+fn load(path: &Path) -> io::Result<Stored> {
+    check_file(path)?;
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        use std::os::unix::fs::MetadataExt;
+        let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+        let file = std::fs::File::from(open(path, flags, Mode::empty())?);
+        let meta = file.metadata()?;
+        if !meta.is_file()
+            || meta.nlink() != 1
+            || meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o022 != 0
+        {
+            return Err(io::Error::other("expected a private consent file owned by this user"));
+        }
+        file
+    };
+    #[cfg(not(unix))]
+    let file = std::fs::File::open(path)?;
+    let mut data = Vec::new();
+    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > MAX_BYTES {
+        return Err(io::Error::other("consent file is too large"));
+    }
+    serde_json::from_slice(&data).map_err(|_| io::Error::other("invalid consent file"))
+}
+
+/// Write privately next to the original so an interrupted save cannot truncate
+/// the previous decision. Never open the destination for writing through a link.
+fn save(path: &Path, data: &[u8]) -> io::Result<()> {
+    if data.len() > MAX_BYTES {
+        return Err(io::Error::other("consent file is too large"));
+    }
+    if let Err(e) = check_file(path)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
+    let id = getrandom::u64().map_err(|_| io::Error::other("cannot create temporary file name"))?;
+    let temp = path.with_file_name(format!(".{FILE}.{id:016x}.tmp"));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp)?;
+    let written = file.write_all(data).and_then(|_| file.sync_all());
+    drop(file);
+    let result = written.and_then(|_| std::fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     if dir.is_dir() {
         return Ok(());
@@ -253,6 +329,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode();
             assert_eq!(mode & 0o077, 0, "~/.skyfall stays private");
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
         std::fs::remove_dir_all(&d).unwrap();
     }
@@ -315,6 +392,60 @@ mod tests {
         g.check(&names(&["OpenAI"]), &mut |_| {}).unwrap();
         assert!(asked.borrow().is_empty(), "the new yes replaced it");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_rejected_save_preserves_the_previous_consent() {
+        let d = dir("oversized");
+        let path = d.join(FILE);
+        let (mut g, _) = gate(&path, true, &[]);
+        g.check(&names(&["Google"]), &mut |_| {}).unwrap();
+        assert!(save(&path, &vec![b' '; MAX_BYTES + 1]).is_err());
+        assert_eq!(load(&path).unwrap().accepted, BTreeSet::from(["Google".into()]));
+        std::fs::write(&path, vec![b' '; MAX_BYTES + 1]).unwrap();
+        assert!(g.accepted().is_none());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_group_writable_legacy_file_needs_a_new_yes_and_is_replaced_privately() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("legacy");
+        let path = d.join(FILE);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(&path, br#"{"accepted":["Google","OpenAI"]}"#).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
+        let (mut g, asked) = gate(&path, false, &[Some("yes")]);
+        g.check(&names(&["Google"]), &mut |_| {}).unwrap();
+        assert_eq!(asked.borrow().len(), 1);
+        assert_eq!(load(&path).unwrap().accepted, BTreeSet::from(["Google".into()]));
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_consent_is_neither_used_nor_overwritten() {
+        let d = dir("linked");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join(FILE);
+        let other = d.join("other");
+        let original = br#"{"accepted":["Google"]}"#;
+        std::fs::write(&other, original).unwrap();
+        for hard in [true, false] {
+            if hard {
+                std::fs::hard_link(&other, &path).unwrap();
+            } else {
+                std::os::unix::fs::symlink(&other, &path).unwrap();
+            }
+            let (mut g, asked) = gate(&path, false, &[Some("yes")]);
+            assert!(g.check(&names(&["Google"]), &mut |_| {}).is_err());
+            assert_eq!(asked.borrow().len(), 1);
+            assert_eq!(std::fs::read(&other).unwrap(), original);
+            std::fs::remove_file(&path).unwrap();
+        }
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
