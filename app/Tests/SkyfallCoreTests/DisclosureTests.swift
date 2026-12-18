@@ -289,6 +289,11 @@ import Testing
         #expect(r(["structured:openrouter:google/gemini-2.5-flash"]) == ["OpenRouter (Google model)"])
         #expect(r(["jev:openrouter:typesafe/jev-1.14"]) == ["OpenRouter"])
         #expect(r(["jev"]) == ["TypeSafe"])
+        #expect(r(["gemini-decision:gemini-decision-2", "gemini:voice"]) == ["Google"])
+        #expect(r([String(repeating: "structured:", count: 10_000) + "local"]) == ["an unknown service"])
+        #expect(r(["structured:", ":"]) == ["an unknown service"])
+        #expect(Disclosure.deciderCompany(":") == nil)
+        #expect(r(["ollama:review"], baseURL: { _ in "missing-host/private" }) == ["the Ollama server set in the brain’s config"])
         #expect(r(["groq:whisper-large-v3"]) == ["Groq"])
         #expect(r(["someco:model"]) == ["someco"])  // unknown here: named by its id, never left out
         #expect(r([Disclosure.unknownSpeechSpec]) == ["an unknown speech-to-text service"])

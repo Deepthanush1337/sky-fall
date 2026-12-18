@@ -34,7 +34,7 @@ fn company(vendor: &str) -> Option<&'static str> {
         "openai" | "openai-responses" | "openai-realtime" | "realtime" | "openai-decisions" | "decisions"
         | "chatgpt" | "codex" => "OpenAI",
         "anthropic" | "claude" => "Anthropic",
-        "gemini" | "google" | "gemini-live" | "gemini-computer-use" => "Google",
+        "gemini" | "google" | "gemini-live" | "gemini-duplex" | "gemini-decision" | "gemini-computer-use" => "Google",
         "deepseek" => "DeepSeek",
         "dashscope" | "qwen" | "qwen-omni" => "Alibaba Cloud",
         "vercel" => "Vercel",
@@ -99,14 +99,23 @@ pub fn recipient(spec: &str, base_url: &dyn Fn(&str) -> Option<String>) -> Optio
     if spec.is_empty() {
         return None;
     }
-    let (vendor, rest) = spec.split_once(':').unwrap_or((spec, ""));
-    let vendor = vendor.trim().to_ascii_lowercase();
-    let rest = rest.trim();
+    fn parts(spec: &str) -> (String, &str) {
+        let (vendor, rest) = spec.split_once(':').unwrap_or((spec, ""));
+        (vendor.trim().to_ascii_lowercase(), rest.trim())
+    }
+    // The checker wraps a provider exactly once. Malformed service reports
+    // cannot cause unbounded recursion or pretend to be an offline job.
+    let (vendor, rest) = parts(spec);
+    let (vendor, rest) = if vendor == "structured" {
+        parts(rest)
+    } else {
+        (vendor, rest)
+    };
+    if vendor.is_empty() || vendor == "structured" {
+        return Some("an unknown service".into());
+    }
     if OFFLINE.contains(&vendor.as_str()) {
         return None;
-    }
-    if vendor == "structured" {
-        return recipient(rest, base_url); // structured:<provider spec>
     }
     if (vendor == "jev" || vendor == "typesafe") && rest.to_ascii_lowercase().starts_with("openrouter:") {
         return Some("OpenRouter".into());
@@ -341,6 +350,23 @@ mod tests {
             assert_eq!(recipient(local, &none), None, "{local}");
         }
         assert_eq!(recipient("someco:model", &none).as_deref(), Some("someco"));
+    }
+
+    #[test]
+    fn decision_aliases_and_malformed_service_specs_are_disclosed() {
+        let c = created(
+            "ollama:local",
+            "gemini-decision:gemini-decision-2",
+            "gemini:voice",
+            false,
+        );
+        assert_eq!(recipients(&c, &none), ["Google"]);
+        assert!(line(&c, &none).contains("Google (safety check, speech-to-text)"));
+        assert_eq!(recipient("gemini-duplex:x", &none).as_deref(), Some("Google"));
+        let nested = "structured:".repeat(10_000) + "local";
+        for malformed in [":", "structured:", &nested] {
+            assert_eq!(recipient(malformed, &none).as_deref(), Some("an unknown service"));
+        }
     }
 
     #[test]

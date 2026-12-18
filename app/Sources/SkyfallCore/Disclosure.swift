@@ -13,7 +13,7 @@ public enum Disclosure {
         case "openai-decisions", "decisions": return "OpenAI"  // the safety check's Decisions API
         case "chatgpt", "codex": return "OpenAI"  // ChatGPT plan: screenshots go to OpenAI through the Codex CLI
         case "anthropic", "claude": return "Anthropic"
-        case "gemini", "google", "gemini-live", "gemini-duplex", "gemini-computer-use": return "Google"
+        case "gemini", "google", "gemini-live", "gemini-duplex", "gemini-decision", "gemini-computer-use": return "Google"
         case "deepseek": return "DeepSeek"
         case "dashscope", "qwen", "qwen-omni": return "Alibaba Cloud"
         case "vercel": return "Vercel"
@@ -77,11 +77,12 @@ public enum Disclosure {
     public static func recipient(spec: String?, baseURL: (String) -> String? = { _ in nil }) -> String? {
         guard let raw = spec?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         if raw == unknownSpeechSpec { return "an unknown speech-to-text service" }
-        let parts = raw.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-        let vendor = parts[0].trimmingCharacters(in: .whitespaces).lowercased()
-        let rest = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+        // A structured checker wraps exactly one provider. Avoid recursive
+        // parsing of malformed specs from a separately started brain.
+        var (vendor, rest) = splitSpec(raw)
+        if vendor == "structured" { (vendor, rest) = splitSpec(rest) }
+        if vendor.isEmpty || vendor == "structured" { return "an unknown service" }
         if offlineSpecs.contains(vendor) { return nil }
-        if vendor == "structured" { return recipient(spec: rest, baseURL: baseURL) }  // structured:<provider spec>
         if vendor == "jev" || vendor == "typesafe", rest.lowercased().hasPrefix("openrouter:") { return "OpenRouter" }
         if let label = selfHosted[vendor] { return remoteServer(baseURL: baseURL(vendor), label: label) }
         guard let company = company(vendor: vendor) else { return vendor }
@@ -126,8 +127,15 @@ public enum Disclosure {
     /// nil for no address (the brain's default, on this Mac) or a loopback one.
     static func remoteServer(baseURL: String?, label: String) -> String? {
         guard let raw = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
-        guard let host = URL(string: raw)?.host, !host.isEmpty else { return "the \(label) server at \(raw)" }
+        guard let host = URL(string: raw)?.host, !host.isEmpty else { return "the \(label) server set in the brain’s config" }
         return isLoopback(host: host) ? nil : "the \(label) server at \(host)"
+    }
+
+    private static func splitSpec(_ spec: String) -> (String, String) {
+        let parts = spec.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+        let vendor = parts.first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let rest = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        return (vendor, rest)
     }
 
     /// The company a decider (the safety check, `decider` in the brain's
@@ -137,9 +145,7 @@ public enum Disclosure {
     /// OpenAI. `structured:<provider>` is named by that provider's company.
     public static func deciderCompany(_ spec: String?) -> String? {
         guard let spec = spec?.trimmingCharacters(in: .whitespacesAndNewlines), !spec.isEmpty else { return nil }
-        let parts = spec.split(separator: ":", maxSplits: 1).map(String.init)
-        let vendor = parts[0].lowercased()
-        let rest = parts.count > 1 ? parts[1] : ""
+        let (vendor, rest) = splitSpec(spec)
         switch vendor {
         case "gemini-decision", "gemini": return "Google"  // gemini:gemini-decision-2 too
         case "jev", "typesafe": return rest.hasPrefix("openrouter:") ? "OpenRouter" : "TypeSafe"
