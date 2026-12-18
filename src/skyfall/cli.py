@@ -1154,17 +1154,24 @@ async def _run_session(args, cfg: Config, resources: AsyncExitStack) -> int:
             return 2
         # The database outlives this process. A new request owns its notes,
         # even if a previous command left an unfinished task active.
-        request = tasks.add(task_text, activate=True)
+        try:
+            request = tasks.add(task_text, activate=True)
+        except sqlite3.Error:
+            out("Cannot save task history. Task not started. Check skyfall doctor or use --no-history.")
+            return 2
         brain.note_task_id = request.id
         out(f"task: {task_text}")
         result = await brain.run(task_text)
-    except KeyboardInterrupt:
-        killswitch.trigger("Ctrl+C")
-        raise
-    else:
         # The planner can activate another task or finish this one explicitly.
         if result.status == "done" and (record := tasks.get(request.id)) and record.status != "done":
             tasks.done(request.id)
+    except sqlite3.Error:
+        killswitch.trigger("task history unavailable")
+        out("Task history update failed. Actions may have completed. Check the results before retrying.")
+        return 2
+    except KeyboardInterrupt:
+        killswitch.trigger("Ctrl+C")
+        raise
     finally:
         executor.release_all()
         if voice_task:

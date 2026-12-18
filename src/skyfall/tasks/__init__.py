@@ -89,7 +89,9 @@ class TaskStore:
         # committed).
         new_id = self.next_id() if self.next_id else None  # None: AUTOINCREMENT
         status = "queued"
-        with self.db:  # one transaction: both changes, or neither
+        with self.db:
+            # Serialize the read of the active slot with writes by other CLI runs.
+            self.db.execute("BEGIN IMMEDIATE")
             if activate or self.active() is None:
                 self._deactivate()
                 status = "active"
@@ -97,28 +99,29 @@ class TaskStore:
                 "INSERT INTO tasks (id, title, status, created, updated) VALUES (?,?,?,?,?)",
                 (new_id, title, status, now, now),
             )
-        self.log("task_add", title, cur.lastrowid)
+            self._log("task_add", title, cur.lastrowid)
         return Task(cur.lastrowid, title, status)
 
     def _deactivate(self) -> None:
         self.db.execute("UPDATE tasks SET status='queued', updated=? WHERE status='active'", (time.time(),))
 
     def activate(self, task_id: int) -> Task | None:
-        if self.get(task_id) is None:
-            return None
-        self._deactivate()
-        self.db.execute("UPDATE tasks SET status='active', updated=? WHERE id=?", (time.time(), task_id))
-        self.db.commit()
-        self.log("task_activate", "", task_id)
-        return self.get(task_id)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if self.get(task_id) is None:
+                return None
+            self._deactivate()
+            self.db.execute("UPDATE tasks SET status='active', updated=? WHERE id=?", (time.time(), task_id))
+            self._log("task_activate", "", task_id)
+            return self.get(task_id)
 
     def done(self, task_id: int) -> Task | None:
-        if self.get(task_id) is None:
-            return None
-        self.db.execute("UPDATE tasks SET status='done', updated=? WHERE id=?", (time.time(), task_id))
-        self.db.commit()
-        self.log("task_done", "", task_id)
-        return self.get(task_id)
+        with self.db:
+            cur = self.db.execute("UPDATE tasks SET status='done', updated=? WHERE id=?", (time.time(), task_id))
+            if not cur.rowcount:
+                return None
+            self._log("task_done", "", task_id)
+            return self.get(task_id)
 
     def get(self, task_id: int) -> Task | None:
         r = self.db.execute("SELECT id, title, status FROM tasks WHERE id=?", (task_id,)).fetchone()
@@ -154,8 +157,8 @@ class TaskStore:
 
     def note_for(self, task_id: int | None, text: str) -> None:
         """Save to the chosen task. An unassigned note stays unassigned."""
-        self.db.execute("INSERT INTO notes (task_id, text, created) VALUES (?,?,?)", (task_id, text, time.time()))
-        self.db.commit()
+        with self.db:
+            self.db.execute("INSERT INTO notes (task_id, text, created) VALUES (?,?,?)", (task_id, text, time.time()))
 
     def notes(self, task_id: int | None = None, limit: int = 10) -> list[str]:
         if task_id is None:
@@ -165,11 +168,15 @@ class TaskStore:
         return [r[0] for r in rows][::-1]
 
     def log(self, kind: str, text: str, task_id: int | None = None) -> None:
+        with self.db:
+            self._log(kind, text, task_id)
+
+    def _log(self, kind: str, text: str, task_id: int | None) -> None:
+        """Append to the current transaction so history and task state commit together."""
         self.db.execute(
             "INSERT INTO history (task_id, session, kind, text, created) VALUES (?,?,?,?,?)",
             (task_id, self.session, kind, text, time.time()),
         )
-        self.db.commit()
 
     def summary(self) -> str:
         rows = self.db.execute("SELECT id, title, status FROM tasks WHERE status!='done' ORDER BY id")

@@ -141,3 +141,28 @@ def test_corrupt_history_is_reported_before_capture(monkeypatch, tmp_path, capsy
     assert path.read_bytes() == bad_data
     output = capsys.readouterr().out
     assert "task history unavailable" in output and "--no-history" in output and "private task" not in output
+
+
+@pytest.mark.parametrize("event", ["task_add", "task_done"])
+def test_history_write_errors_are_actionable_and_do_not_retry_tasks(monkeypatch, tmp_path, capsys, event):
+    _fake_capture(monkeypatch)
+    provider = FakeProvider(script='done "ok"\n')
+    monkeypatch.setattr("skyfall.providers.get_provider", lambda *_: provider)
+    cfg = cli.Config(provider="fake:scripted", decider="local", data_dir=str(tmp_path), runs_dir=str(tmp_path / "runs"))
+    monkeypatch.setattr(cli, "load_config", lambda *_: cfg)
+    path = tmp_path / "tasks.sqlite"
+    with closing(TaskStore(path)) as store:
+        store.db.execute(
+            f"CREATE TRIGGER fail BEFORE INSERT ON history WHEN NEW.kind='{event}' "
+            "BEGIN SELECT RAISE(ABORT, 'sensitive details'); END"
+        )
+    assert cli.main(["run", "--text", "private job", "--no-tap"]) == 2
+    output = capsys.readouterr().out
+    assert "history" in output and "sensitive details" not in output
+    with closing(TaskStore(path)) as store:
+        if event == "task_add":
+            assert not provider.calls and not store.list()
+            assert "private job" not in output and "--no-history" in output
+        else:
+            assert len(provider.calls) == 1 and store.active().title == "private job"
+            assert "before retrying" in output
