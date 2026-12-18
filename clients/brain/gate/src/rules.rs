@@ -382,10 +382,11 @@ impl Rules {
     pub fn closes(&self, cmd: &Command, held: &[String]) -> Option<String> {
         let keys = self.keys_down(cmd, held);
         let non_modifier = keys.iter().any(|k| !MODIFIER_KEYS.contains(&k.as_str()));
-        if !keys.is_empty() && (cmd.verb == "press" || !cmd.modifier.unwrap_or(false) || non_modifier) {
-            if let Some(reason) = self.closing(&keys) {
-                return Some(reason);
-            }
+        if !keys.is_empty()
+            && (cmd.verb == "press" || !cmd.modifier.unwrap_or(false) || non_modifier)
+            && let Some(reason) = self.closing(&keys)
+        {
+            return Some(reason);
         }
         if TEXT_VERBS.contains(&cmd.verb.as_str()) {
             let held_now = self.held_keys(held);

@@ -98,7 +98,7 @@ See [SECURITY.md](SECURITY.md), [clients/windows/README.md](clients/windows/READ
 
 #### Build the Windows capture helper
 
-Install [Rust for Windows](https://www.rust-lang.org/tools/install) with the MSVC toolchain and the Visual Studio **Desktop development with C++** workload, including a Windows SDK. Close Skyfall, then run this in PowerShell from the checkout you used for the Python install.
+Install [Rust 1.88+ for Windows](https://www.rust-lang.org/tools/install) with the MSVC toolchain and the Visual Studio **Desktop development with C++** workload, including a Windows SDK. Close Skyfall, then run this in PowerShell from the checkout you used for the Python install.
 
 ```powershell
 cargo build --locked --release --manifest-path clients/Cargo.toml -p skyfall-windows --bin skyfall-surface
@@ -132,7 +132,7 @@ cd app && ./scripts/test.sh
 
 ### Linux
 
-Use Python 3.12 or 3.13 for the brain and Rust 1.85+ with Cargo for the native client. On Linux, `skyfall-linux` handles display access and input. The standalone Python `skyfall run` capture path supports Windows and macOS.
+Use Python 3.12 or 3.13 for the brain and Rust 1.88+ with Cargo for the native client. On Linux, `skyfall-linux` handles display access and input. The standalone Python `skyfall run` capture path supports Windows and macOS.
 
 Start the brain in the first terminal.
 

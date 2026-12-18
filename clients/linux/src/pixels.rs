@@ -64,11 +64,11 @@ pub fn to_rgb(data: &[u8], width: u32, height: u32, stride: usize, f: PixelForma
         // The common X11 and PipeWire layouts already have byte-sized channels.
         // Drop the fourth byte without assembling a word and decoding three masks per pixel.
         if f == PixelFormat::BGRX {
-            out.extend(row.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]));
+            out.extend(row.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]));
             continue;
         }
         if f == PixelFormat::RGBX {
-            out.extend(row.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]));
+            out.extend(row.as_chunks::<4>().0.iter().flat_map(|p| [p[0], p[1], p[2]]));
             continue;
         }
         for px in row.chunks_exact(bytes) {

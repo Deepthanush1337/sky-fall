@@ -364,20 +364,20 @@ fn ansi_c_escape(body: &[char], i: usize) -> (Escape, usize) {
         let oct: String = body[i + 1..j].iter().collect();
         return (Escape::Code(u32::from_str_radix(&oct, 8).unwrap_or(0) & 0xFF), j);
     }
-    if c == 'c' {
-        if let Some(&x) = body.get(i + 2) {
-            // C toupper on the byte: the first UTF-8 byte of a non-ASCII X.
-            let byte = if x.is_ascii() {
-                x.to_ascii_uppercase() as u32
-            } else {
-                x.to_string().as_bytes()[0] as u32
-            };
-            let mut j = i + 3;
-            if x == '\\' && body.get(j) == Some(&'\\') {
-                j += 1;
-            }
-            return (Escape::Code(byte & 0x1F), j);
+    if c == 'c'
+        && let Some(&x) = body.get(i + 2)
+    {
+        // C toupper on the byte: the first UTF-8 byte of a non-ASCII X.
+        let byte = if x.is_ascii() {
+            x.to_ascii_uppercase() as u32
+        } else {
+            x.to_string().as_bytes()[0] as u32
+        };
+        let mut j = i + 3;
+        if x == '\\' && body.get(j) == Some(&'\\') {
+            j += 1;
         }
+        return (Escape::Code(byte & 0x1F), j);
     }
     (Escape::Text(format!("\\{c}")), i + 2)
 }
@@ -603,12 +603,12 @@ fn paren_pairs(t: &[char]) -> Vec<usize> {
             in_dq.push(true);
         } else if ch == '(' {
             opened.push((k, false));
-        } else if ch == ')' {
-            if let Some((o, left_dq)) = opened.pop() {
-                pairs[o] = k;
-                if left_dq {
-                    in_dq.pop();
-                }
+        } else if ch == ')'
+            && let Some((o, left_dq)) = opened.pop()
+        {
+            pairs[o] = k;
+            if left_dq {
+                in_dq.pop();
             }
         }
         k += 1;
@@ -908,10 +908,11 @@ pub fn ansi_c_spells_command(text: &str) -> bool {
             }
             if matches!(t.get(j + 1), Some('x' | 'u' | 'U' | '0'..='7')) {
                 let (value, next) = ansi_c_escape(&t, j);
-                if let Escape::Code(code) = value {
-                    if code < 0x80 && char::from_u32(code).is_some_and(|c| c.is_ascii_alphanumeric()) {
-                        return true;
-                    }
+                if let Escape::Code(code) = value
+                    && code < 0x80
+                    && char::from_u32(code).is_some_and(|c| c.is_ascii_alphanumeric())
+                {
+                    return true;
                 }
                 j = next;
             } else {

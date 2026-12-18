@@ -140,7 +140,7 @@ The macOS overlay enforces corresponding client limits (`DrawLimits.maxOnScreen 
 
 ## 5. Windows & Linux Rust Clients and Rust Brain Crates
 
-Managed in [`clients/Cargo.toml`](clients/Cargo.toml) (`edition = "2024"`, `rust-version = "1.85"`, exact `=x.y.z` dependencies + `Cargo.lock` + `clients/deny.toml`):
+Managed in [`clients/Cargo.toml`](clients/Cargo.toml) (`edition = "2024"`, `rust-version = "1.88"`, exact `=x.y.z` dependencies + `Cargo.lock` + `clients/deny.toml`):
 
 ### Shared Core (`skyfall-protocol`, `skyfall-client-core`)
 - `skyfall-protocol` (`clients/protocol/`): defines `CLIENT_TO_BRAIN`, `BRAIN_TO_CLIENT`, `Mode`, `Envelope`, and `brain::ClientEvent` strict deserializers (`#[serde(deny_unknown_fields)]`).
