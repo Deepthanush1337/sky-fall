@@ -159,6 +159,17 @@ fn every_client_example_decodes_for_each_of_its_events() {
 }
 
 #[test]
+fn routine_steps_preserve_automation_ids_without_requiring_them() {
+    let step = json!({"action":"press", "role":"AXButton", "label":"Export"});
+    roundtrip::<RoutineStep>("legacy button", &step);
+    let mut identified = step;
+    identified["automation_id"] = json!("export-actions");
+    roundtrip::<RoutineStep>("identified button", &identified);
+    identified["automation_id"] = json!(123);
+    assert!(serde_json::from_value::<RoutineStep>(identified).is_err());
+}
+
+#[test]
 fn client_payloads_round_trip_with_every_field() {
     let s = spec();
     check::<SessionCreate>(&s, "SessionCreate");

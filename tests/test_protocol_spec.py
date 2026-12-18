@@ -430,3 +430,16 @@ def test_swift_codable_fields_agree_with_the_spec():
         if schema["x-direction"] == C2B:
             always = {f for f, (_, opt) in fields.items() if not opt}
             assert required <= always, f"{swift_name} may omit required {sorted(required - always)}"
+
+
+def test_swift_routines_preserve_all_fields_in_both_directions():
+    # The app receives a plan in task.updated and sends it back in routines.set.
+    # Dropping even an optional field can change which control a step targets.
+    structs = swift_structs(swift_source())
+    for name in ("RoutinePlan", "RoutineStep"):
+        fields = structs[name]
+        schema = DEFS[name]
+        assert fields.keys() == schema["properties"].keys()
+        for key, (typ, optional) in fields.items():
+            assert optional == (key not in schema["required"]), key
+            assert compatible(typ, spec_types(schema["properties"][key])), key

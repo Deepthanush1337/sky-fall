@@ -617,6 +617,7 @@ public struct RoutineStep: Codable, Equatable, Sendable {
     public var action: String
     public var role: String?
     public var label: String?
+    public var automation_id: String?
     public var word: Int?
     public var phrase: Bool?
 }

@@ -39,6 +39,21 @@ import Testing
         #expect(t.notes == ["one"])
     }
 
+    @Test func routinePreservesAutomationIDAndOlderSteps() throws {
+        let data = Data("""
+        {"request":"Export","target":"FixtureApp","steps":[
+          {"action":"press","role":"AXButton","label":"Export","automation_id":"export-actions"},
+          {"action":"press","role":"AXButton","label":"Save"}
+        ]}
+        """.utf8)
+        let plan = try JSONDecoder().decode(RoutinePlan.self, from: data)
+        let encoded = try JSONValue.from(plan)
+        let steps = try #require(encoded["steps"]?.array)
+        #expect(steps.count == 2)
+        #expect(steps.first?["automation_id"]?.string == "export-actions")
+        #expect(steps.last?["automation_id"] == nil)
+    }
+
     @Test func nackAndResultsEncode() throws {
         let nack = InputNack(scope: .escape, cmdIDs: ["c3", "c4"], released: ["shift", "mouse_left"])
         let v = try JSONValue.from(nack)

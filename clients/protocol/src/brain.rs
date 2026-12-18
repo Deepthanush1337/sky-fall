@@ -306,6 +306,8 @@ pub struct RoutineStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phrase: Option<bool>,
