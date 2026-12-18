@@ -41,13 +41,50 @@ import Testing
         for run in 1...5 {
             BrainLogs.rotate(log)
             try "run \(run)\n".write(to: log, atomically: false, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: log.path)
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
         }
         BrainLogs.rotate(log)
         let older = BrainLogs.previous(log)
         #expect(older.map(read) == ["run 5\n", "run 4\n", "run 3\n"])
         #expect(!FileManager.default.fileExists(atPath: log.deletingLastPathComponent().appendingPathComponent("brain.4.log").path))
         for url in [log] + older { #expect(mode(url) == 0o600, "\(url.lastPathComponent)") }
+    }
+
+    @Test func tailsReadOnlyTheRequestedBytes() throws {
+        let (log, done) = tempLog()
+        defer { done() }
+        #expect(BrainLogs.tail(log, maxBytes: 20) == nil)
+        let handle = try #require(BrainLogs.rotate(log))
+        try handle.seek(toOffset: 128 * 1024 * 1024)
+        try handle.write(contentsOf: Data("last line".utf8))
+        try handle.close()
+        #expect(BrainLogs.tail(log, maxBytes: 4) == "line")
+        #expect(BrainLogs.tail(log, maxBytes: 0) == "")
+        #expect(BrainLogs.tail(log, maxBytes: -1) == nil)
+    }
+
+    @Test func linksAndUnexpectedDirectoriesAreLeftAlone() throws {
+        let (log, done) = tempLog()
+        defer { done() }
+        let fm = FileManager.default
+        let other = log.deletingLastPathComponent().appendingPathComponent("other")
+        try "private".write(to: other, atomically: true, encoding: .utf8)
+        for hard in [true, false] {
+            if hard { try fm.linkItem(at: other, to: log) }
+            else { try fm.createSymbolicLink(at: log, withDestinationURL: other) }
+            #expect(BrainLogs.rotate(log) == nil)
+            #expect(BrainLogs.tail(log, maxBytes: 99) == nil)
+            #expect(read(other) == "private")
+            try fm.removeItem(at: log)
+        }
+        let folder = try #require(BrainLogs.previous(log).last)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let child = folder.appendingPathComponent("keep")
+        try "safe".write(to: child, atomically: true, encoding: .utf8)
+        try "prior run".write(to: log, atomically: true, encoding: .utf8)
+        #expect(BrainLogs.rotate(log) == nil)
+        #expect(read(log) == "prior run")
+        #expect(read(child) == "safe")
     }
 
     @Test func anEmptyLogIsNotMovedAside() {

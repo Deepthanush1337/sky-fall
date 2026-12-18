@@ -21,20 +21,57 @@ public enum BrainLogs {
         }
     }
 
-    /// Move `log` aside (when it has anything in it) and start an empty one
-    /// with mode 0600. Never throws: a log that cannot be rotated is replaced,
-    /// as before, rather than stopping the brain from starting.
-    public static func rotate(_ log: URL, keep: Int = kept, fm: FileManager = .default) {
-        let older = previous(log, keep: keep)
-        let size = (try? fm.attributesOfItem(atPath: log.path)[.size] as? NSNumber)?.intValue ?? 0
-        if size > 0, let last = older.last {
-            try? fm.removeItem(at: last)
-            for i in stride(from: older.count - 1, to: 0, by: -1) where fm.fileExists(atPath: older[i - 1].path) {
-                try? fm.moveItem(at: older[i - 1], to: older[i])
-            }
-            try? fm.moveItem(at: log, to: older[0])
+    /// Work with the checked descriptor, never reopen a path after checking
+    /// it. A log may be missing or replaced by a link, directory or FIFO.
+    private static func reader(_ log: URL) -> FileHandle? {
+        let fd = open(log.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              info.st_uid == geteuid(), info.st_nlink == 1 else {
+            close(fd)
+            return nil
         }
-        fm.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: log.path)
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    /// Read only the requested suffix, even after a very long session.
+    public static func tail(_ log: URL, maxBytes: Int) -> String? {
+        guard maxBytes >= 0, let h = reader(log) else { return nil }
+        defer { try? h.close() }
+        do {
+            let end = try h.seekToEnd()
+            let count = min(end, UInt64(maxBytes))
+            guard count > 0 else { return "" }
+            try h.seek(toOffset: end - count)
+            return String(decoding: try h.read(upToCount: Int(count)) ?? Data(), as: UTF8.self)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Return the private handle for the new run, or nil to start without
+    /// logging. Never truncate an existing file or recursively remove a path.
+    @discardableResult
+    public static func rotate(_ log: URL, keep: Int = kept, fm: FileManager = .default) -> FileHandle? {
+        if fm.fileExists(atPath: log.path) {
+            guard let current = reader(log), let size = try? current.seekToEnd() else { return nil }
+            let older = previous(log, keep: keep)
+            if size > 0, let last = older.last {
+                let paths = [log] + older
+                for path in paths where fm.fileExists(atPath: path.path) {
+                    guard let file = reader(path), fchmod(file.fileDescriptor, 0o600) == 0 else { return nil }
+                }
+                if fm.fileExists(atPath: last.path), unlink(last.path) != 0 { return nil }
+                for i in older.indices.reversed() where fm.fileExists(atPath: paths[i].path) {
+                    guard rename(paths[i].path, older[i].path) == 0 else { return nil }
+                }
+            } else if unlink(log.path) != 0 {
+                return nil
+            }
+        }
+        let fd = open(log.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return nil }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 }

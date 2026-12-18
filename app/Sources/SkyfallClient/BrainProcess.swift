@@ -248,11 +248,9 @@ public final class BrainProcess {
         // Owner-only log (0600): it never holds keys, but it holds what the brain said.
         // The last run's log moves to brain.1.log first, so a restart after the
         // brain stopped keeps the error that stopped it.
-        BrainLogs.rotate(log)
-        if let h = try? FileHandle(forWritingTo: log) {
-            p.standardOutput = h
-            p.standardError = h
-        }
+        let output = BrainLogs.rotate(log) ?? FileHandle.nullDevice
+        p.standardOutput = output
+        p.standardError = output
         let pipe = Pipe()  // we keep the write end; it closes when this app exits
         p.standardInput = pipe
         do {
@@ -285,8 +283,7 @@ public final class BrainProcess {
     }
 
     func logTail(bytes: Int = 4000) -> String {
-        guard let d = try? Data(contentsOf: logURL) else { return "" }
-        return String(decoding: d.suffix(bytes), as: UTF8.self)
+        BrainLogs.tail(logURL, maxBytes: bytes) ?? ""
     }
 
     func stopNow() {
