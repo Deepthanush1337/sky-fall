@@ -231,6 +231,44 @@ def test_selected_display_preview_through_provider(monkeypatch):
     asyncio.run(preview())
 
 
+def test_workspace_keeps_configured_safety_routes_and_local_defaults(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from skyfall.desktop import window
+
+    monkeypatch.setattr(window, "list_displays", lambda: [DisplayGeometry(1, 0, 0, 1280, 720, 1)])
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    monkeypatch.setenv("SKYFALL_OLLAMA_BASE_URL", "http://localhost:11434/v1")
+    monkeypatch.delenv("SKYFALL_OPENAI_COMPATIBLE_BASE_URL", raising=False)
+    app = window.QApplication.instance() or window.QApplication([])
+    monkeypatch.setattr(window, "load_config", Config)
+    widget = window.Workspace()
+    widget.provider.setCurrentText("Ollama")
+    assert widget.decision_spec() == "local"
+    widget.provider.setCurrentText("OpenAI compatible")
+    widget.endpoint.setText("https://gpu.example/v1")
+    widget.endpoint.editingFinished.emit()
+    assert widget.decision_spec() == Config().decider
+    widget.endpoint.setText("http://127.0.0.1/v1")
+    widget.endpoint.editingFinished.emit()
+    assert widget.decision_spec() == "local"
+    widget.decider.setCurrentText("openai")
+    widget.provider.setCurrentText("Ollama")
+    assert widget.decision_spec() == Config().decider  # explicit selection survives a change of planner
+    widget.close()
+
+    for spec in ("structured:vllm:check", "jev:openrouter:typesafe/jev-1.14", "gemini:gemini-decision-1"):
+        cfg = Config(decider=spec, named=frozenset({"decider"}))
+        monkeypatch.setattr(window, "load_config", lambda cfg=cfg: replace(cfg))
+        widget = window.Workspace()
+        widget.provider.setCurrentText("Ollama")
+        assert widget.decision_spec() == spec
+        widget.decider.setCurrentText("structured")
+        assert widget.decision_spec() == "structured:" + widget.spec()
+        widget.close()
+    app.processEvents()
+
+
 def test_workspace_navigation_and_run(monkeypatch):
     monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
     pytest.importorskip("PySide6")

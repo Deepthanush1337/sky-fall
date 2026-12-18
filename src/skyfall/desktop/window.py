@@ -36,6 +36,7 @@ from .. import cli
 from ..audio import local_speech
 from ..capture.displays import list_displays
 from ..config import split_spec
+from ..safety import egress
 from ..safety.gate import TypedLine
 from . import native
 from .overlay import Approval, AreaPicker, Overlay, Pill, ScreenAccessFrame
@@ -577,6 +578,7 @@ class Workspace(Floating):
         self.mode.currentIndexChanged.connect(self.mode_changed)
         self._demo = False
         self.models = dict(MODELS)
+        self.auto_decider = True
         try:
             cfg = load_config()
             self.local_ocr_box.setChecked(cfg.local_ocr)
@@ -584,10 +586,15 @@ class Workspace(Floating):
             self.goal_check_box.setChecked(cfg.goal_check)
             self.review_box.setChecked(cfg.review_clicks)
             self.review_model.setText(cfg.review_provider)
-            decider_vendor = split_spec(cfg.decider)[0]
-            if decider_vendor == "gemini":
-                decider_vendor = "gemini-decision"
-            if (idx := self.decider.findText(decider_vendor)) >= 0:
+            if "decider" in cfg.named:
+                # Preserve the entire spec. In particular, "structured" alone
+                # would use the planner, and "jev" alone would bypass OpenRouter.
+                self.auto_decider = False
+                idx = self.decider.findText(cfg.decider)
+                if idx < 0:
+                    vendor = split_spec(cfg.decider)[0]
+                    self.decider.addItem(f"Configured · {vendor}", cfg.decider)
+                    idx = self.decider.count() - 1
                 self.decider.setCurrentIndex(idx)
             configured = cfg.provider
             # If the default provider has no key, offer an already configured
@@ -604,6 +611,9 @@ class Workspace(Floating):
                         self.default = name
         except ValueError as exc:
             self.log.setPlainText(redact(str(exc)))
+        self.decider.activated.connect(self.choose_decider)
+        self.decider.currentIndexChanged.connect(self.choose_decider)
+        self.endpoint.editingFinished.connect(self.refresh_default_decider)
         self.previous = ""
         self.editor.textChanged.connect(self.mark_previous)
         self.model.textChanged.connect(self.mark_previous)
@@ -718,6 +728,34 @@ class Workspace(Floating):
         if hasattr(self, "_demo"):
             self.mode_changed()
 
+    def choose_decider(self):
+        self.auto_decider = False
+
+    def refresh_default_decider(self, cfg=None):
+        """Recheck locality when the UI overrides the planner from load_config."""
+        if not self.auto_decider or self._demo:
+            return
+        try:
+            cfg = cfg or self.current_config()
+            local = egress.is_local("provider", self.spec(), cfg)
+            default = "local" if local or cfg.decider == "local" else "openai"
+        except ValueError:
+            # An incomplete endpoint is validated again before sharing.
+            default = "local"
+        with QSignalBlocker(self.decider):
+            self.decider.setCurrentText(default)
+
+    def decision_spec(self):
+        configured = self.decider.currentData()
+        if configured:
+            return configured
+        choice = self.decider.currentText()
+        if choice == "structured":
+            return "structured:" + self.spec()
+        if choice == "openai":
+            return cli.DEFAULT_PING_MODELS["openai"]
+        return choice
+
     def provider_changed(self):
         if self.previous and not self._demo:
             self.models[self.previous] = self.spec()
@@ -737,6 +775,7 @@ class Workspace(Floating):
         self.model.setVisible(not self._demo)
         self.display.setVisible(not self._demo)
         self.model.setText(split_spec(spec)[1])
+        self.refresh_default_decider()
         self.editor.setReadOnly(self._demo)
         self.editor.setPlainText("Type hello on a sample screen" if self._demo else self.draft)
         self.custom.setVisible(self._demo)
@@ -995,6 +1034,7 @@ class Workspace(Floating):
         name, task, _, spec = self.records[self.history.currentIndex()]
         self.provider.setCurrentText(name)
         self.model.setText(split_spec(spec)[1])
+        self.refresh_default_decider()
         self.mode.setCurrentIndex(0)
         if not self._demo:
             self.editor.setPlainText(task)
@@ -1280,18 +1320,18 @@ class Workspace(Floating):
                 raise ValueError("The selected app closed. Choose an app or the entire display again.")
             if target and mode == "drive":
                 raise ValueError("Select Background for a single app or Entire display for Drive.")
-            decider = self.decider.currentText() if not self._demo and not recipe else "local"
-            if decider == "structured":
-                decider += ":" + self.spec()
-            if decider == "gemini-decision" and not cli._vendor_has_key(self.current_config(), decider):
-                raise ValueError("Save a Gemini key in Controls or choose the local safety model.")
-            if decider == "openai":
-                decider = cli.DEFAULT_PING_MODELS["openai"]
+            cfg = load_config() if recipe else self.current_config()
+            decider = "local"
+            if not self._demo and not recipe:
+                self.refresh_default_decider(cfg)
+                decider = self.decision_spec()
+                if split_spec(decider)[0] in {"gemini", "gemini-decision"} and not cli._vendor_has_key(cfg, decider):
+                    raise ValueError("Save a Gemini key in Controls or choose the local safety model.")
             privacy = self.privacy_policy() if not self._demo else {}
             area = None if (self._demo or target) else self.area
             confirmations = self.confirm_box.isChecked() if not self._demo else True
             session = Session(
-                load_config() if recipe else self.current_config(),
+                cfg,
                 self.spec(),
                 "Voice Drive" if handsfree else self.editor.toPlainText(),
                 self.display.currentIndex() + 1,
